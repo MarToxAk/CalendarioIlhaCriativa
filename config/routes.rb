@@ -22,6 +22,7 @@ Rails.application.routes.draw do
         collection do
           post :sync
           get  :sync_status
+          patch :update_selection
         end
       end
       resources :divulgacoes, only: [ :index, :new, :create, :show ] do

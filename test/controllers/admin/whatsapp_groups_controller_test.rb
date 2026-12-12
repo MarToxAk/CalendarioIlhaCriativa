@@ -224,6 +224,115 @@ class AdminWhatsappGroupsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, body["count"]
   end
 
+  # --- #update_selection (fase 34, D-12) ----------------------------------
+
+  test "index mostra checkbox habilitado por grupo ativo, marcado se escolhido, e o form de salvar seleção" do
+    instance = connected_instance!
+    escolhido = instance.whatsapp_groups.create!(remote_jid: "e1@g.us", subject: "Escolhido", active: true, selected: true, synced_at: Time.current)
+    desmarcado = instance.whatsapp_groups.create!(remote_jid: "d1@g.us", subject: "Desmarcado", active: true, selected: false, synced_at: Time.current)
+
+    get admin_client_whatsapp_groups_path(@client)
+
+    assert_response :success
+    assert_select "form[action=?][method=post]", update_selection_admin_client_whatsapp_groups_path(@client) do
+      assert_select "input[type=hidden][name='_method'][value=patch]"
+      assert_select "input[type=checkbox][name='selected_group_ids[]'][value=?][checked]:not([disabled])", escolhido.id.to_s
+      assert_select "input[type=checkbox][name='selected_group_ids[]'][value=?]:not([checked]):not([disabled])", desmarcado.id.to_s
+      assert_select "input[type=hidden][name='page_group_ids[]']", count: 2
+      assert_select "button", text: "Salvar seleção"
+    end
+  end
+
+  test "update_selection grava marcados e desmarcados só entre os grupos da página" do
+    instance = connected_instance!
+    a = instance.whatsapp_groups.create!(remote_jid: "a@g.us", subject: "A", active: true, selected: false, synced_at: Time.current)
+    b = instance.whatsapp_groups.create!(remote_jid: "b@g.us", subject: "B", active: true, selected: true, synced_at: Time.current)
+    c = instance.whatsapp_groups.create!(remote_jid: "c@g.us", subject: "C", active: true, selected: true, synced_at: Time.current)
+    fora_da_pagina = instance.whatsapp_groups.create!(remote_jid: "f@g.us", subject: "F", active: true, selected: false, synced_at: Time.current)
+
+    patch update_selection_admin_client_whatsapp_groups_path(@client),
+          params: { page_group_ids: [ a.id, b.id, c.id ], selected_group_ids: [ a.id, fora_da_pagina.id ] }
+
+    assert_redirected_to admin_client_whatsapp_groups_path(@client)
+    assert_equal "Seleção de grupos salva. Só os grupos marcados aparecem para agendar divulgações.", flash[:notice]
+    assert a.reload.selected
+    assert_not b.reload.selected
+    assert_not c.reload.selected
+    assert_not fora_da_pagina.reload.selected, "id marcado fora da pagina e ignorado"
+  end
+
+  test "update_selection preserva a página na volta e ignora page não numérico" do
+    connected_instance!.whatsapp_groups.create!(remote_jid: "p@g.us", subject: "P", active: true, synced_at: Time.current)
+    group = @client.whatsapp_instance.whatsapp_groups.first
+
+    patch update_selection_admin_client_whatsapp_groups_path(@client), params: { page: "2", page_group_ids: [ group.id ] }
+    assert_redirected_to admin_client_whatsapp_groups_path(@client, page: 2)
+
+    patch update_selection_admin_client_whatsapp_groups_path(@client), params: { page: "abc", page_group_ids: [ group.id ] }
+    assert_redirected_to admin_client_whatsapp_groups_path(@client)
+  end
+
+  test "update_selection com id de grupo de OUTRO cliente nao grava nada e mostra Grupo não encontrado" do
+    instance = connected_instance!
+    meu = instance.whatsapp_groups.create!(remote_jid: "meu@g.us", subject: "Meu", active: true, selected: true, synced_at: Time.current)
+    outro = Client.create!(name: "WA Groups Controller Test B", password: "senha1234", password_confirmation: "senha1234")
+    alheio = outro.create_whatsapp_instance!(instance_name: WhatsappInstance.evolution_name_for(outro), connection_state: :connected)
+                  .whatsapp_groups.create!(remote_jid: "alheio@g.us", subject: "Alheio", active: true, selected: true, synced_at: Time.current)
+
+    patch update_selection_admin_client_whatsapp_groups_path(@client),
+          params: { page_group_ids: [ meu.id, alheio.id ], selected_group_ids: [] }
+
+    assert_redirected_to admin_client_whatsapp_groups_path(@client)
+    assert_equal "Grupo não encontrado.", flash[:alert]
+    assert meu.reload.selected, "tudo ou nada: nenhum grupo muda"
+    assert alheio.reload.selected
+  ensure
+    Rails.cache.delete("wa_groups_sync_#{outro && WhatsappInstance.evolution_name_for(outro)}")
+  end
+
+  test "update_selection sem instancia redireciona com alert" do
+    assert_nil @client.whatsapp_instance
+
+    patch update_selection_admin_client_whatsapp_groups_path(@client), params: { page_group_ids: [ 1 ] }
+
+    assert_redirected_to admin_client_whatsapp_groups_path(@client)
+    assert_equal "Este cliente ainda não tem um número pareado.", flash[:alert]
+  end
+
+  test "update_selection sem ids válidos na página não grava e avisa" do
+    instance = connected_instance!
+    group = instance.whatsapp_groups.create!(remote_jid: "v@g.us", subject: "V", active: true, selected: true, synced_at: Time.current)
+
+    patch update_selection_admin_client_whatsapp_groups_path(@client), params: { page_group_ids: [ "abc" ], selected_group_ids: [] }
+
+    assert_redirected_to admin_client_whatsapp_groups_path(@client)
+    assert_equal "Nenhum grupo para salvar.", flash[:alert]
+    assert group.reload.selected
+  end
+
+  test "update_selection nao mexe em grupo inativo" do
+    instance = connected_instance!
+    inativo = instance.whatsapp_groups.create!(remote_jid: "i@g.us", subject: "I", active: false, selected: true, synced_at: Time.current)
+
+    patch update_selection_admin_client_whatsapp_groups_path(@client), params: { page_group_ids: [ inativo.id ], selected_group_ids: [] }
+
+    assert_equal "Grupo não encontrado.", flash[:alert]
+    assert inativo.reload.selected
+  end
+
+  test "show mostra se o grupo esta escolhido para divulgacoes" do
+    instance = connected_instance!
+    escolhido = instance.whatsapp_groups.create!(remote_jid: "se@g.us", subject: "SE", active: true, selected: true, synced_at: Time.current)
+    desmarcado = instance.whatsapp_groups.create!(remote_jid: "sd@g.us", subject: "SD", active: true, selected: false, synced_at: Time.current)
+
+    get admin_client_whatsapp_group_path(@client, escolhido)
+    assert_includes response.body, "Escolhido para divulgações"
+    assert_not_includes response.body, "Fora das divulgações"
+
+    get admin_client_whatsapp_group_path(@client, desmarcado)
+    assert_includes response.body, "Fora das divulgações"
+  end
+
   # --- escopo cross-client (GRUPO-03 / SC5) -------------------------------
 
   test "sync_status escopado por client_id -- nunca reflete os grupos de outro cliente" do
@@ -314,5 +423,15 @@ class AdminWhatsappGroupsControllerTest < ActionDispatch::IntegrationTest
     @instance.whatsapp_groups.create!(remote_jid: "inv1@g.us", subject: "Grupo Invariante", active: true, synced_at: Time.current)
 
     assert_equal WhatsappGroup.count, WhatsappGroup.joins(whatsapp_instance: :client).count
+  end
+
+  private
+
+  def connected_instance!
+    @instance = @client.create_whatsapp_instance!(
+      instance_name: WhatsappInstance.evolution_name_for(@client),
+      connection_state: :connected,
+      groups_synced_at: Time.current
+    )
   end
 end

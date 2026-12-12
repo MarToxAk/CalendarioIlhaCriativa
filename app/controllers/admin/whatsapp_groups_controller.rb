@@ -36,6 +36,28 @@ class Admin::WhatsappGroupsController < Admin::BaseController
     end
   end
 
+  # Fase 34 (D-12): grava a escolha de divulgação dos grupos DA PÁGINA pelo mesmo serviço da API
+  # (Whatsapp::GroupSelection, escopado na instância do cliente da URL, tudo ou nada). Só os ids de
+  # page_group_ids contam: escolhidos = página ∩ marcados, desmarcados = página − marcados; um id
+  # marcado fora da página é ignorado. Id de outro cliente/inativo/inexistente -> nada é gravado.
+  def update_selection
+    if @instance.nil?
+      return redirect_to admin_client_whatsapp_groups_path(@client), alert: "Este cliente ainda não tem um número pareado."
+    end
+
+    permitted = params.permit(:page, page_group_ids: [], selected_group_ids: [])
+    page_ids  = numeric_ids(permitted[:page_group_ids])
+    marked    = numeric_ids(permitted[:selected_group_ids])
+    return redirect_to(admin_client_whatsapp_groups_path(@client), alert: "Nenhum grupo para salvar.") if page_ids.empty?
+
+    Whatsapp::GroupSelection.new(@instance).apply(selected_ids: page_ids & marked, unselected_ids: page_ids - marked)
+    page = permitted[:page].to_s.match?(/\A\d+\z/) ? permitted[:page] : nil
+    redirect_to admin_client_whatsapp_groups_path(@client, page: page),
+                notice: "Seleção de grupos salva. Só os grupos marcados aparecem para agendar divulgações."
+  rescue ActiveRecord::RecordNotFound
+    redirect_to admin_client_whatsapp_groups_path(@client), alert: "Grupo não encontrado."
+  end
+
   # Prova canônica do isolamento cross-client da fase (GRUPO-03/SC5): o único
   # dado renderizado vem de @group, resolvido em set_group SEMPRE a partir de
   # @client.whatsapp_instance.whatsapp_groups -- nunca WhatsappGroup.find cru.
@@ -57,6 +79,11 @@ class Admin::WhatsappGroupsController < Admin::BaseController
   end
 
   private
+
+  # Só ids inteiros (descarta lixo, escalares no lugar da lista e Hash).
+  def numeric_ids(values)
+    Array(values).map(&:to_s).grep(/\A\d+\z/).map(&:to_i).uniq
+  end
 
   def set_client   = @client = Client.find(params[:client_id])
   def set_instance = @instance = @client.whatsapp_instance
