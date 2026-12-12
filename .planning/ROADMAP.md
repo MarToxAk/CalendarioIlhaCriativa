@@ -402,12 +402,12 @@ Plans:
 **Goal:** A IA edita e aprova tudo pela API: altera a legenda da arte e troca a imagem (a arte volta para aprovação), aprova/reprova/reaprova, gerencia divulgações e sincroniza grupos do WhatsApp listando os da Evolution para o usuário (ou a IA) escolher quais entram. Reaproveita os endpoints das fases 32 e 33.
 **Requirements**: TBD
 **Depends on:** Phase 33
-**Plans:** 2/4 plans executed
+**Plans:** 3/4 plans executed
 
 Plans:
 - [x] 34-01-PLAN.md — Edição e aprovação de arte pela IA: PATCH/GET /artes/:id (volta para pending, troca de mídia com upload antes do save, bloqueio por divulgação ativa), approval_responses com source ai, mark_revised e filtro status
 - [x] 34-02-PLAN.md — Escolha de grupos na API: coluna selected (default true), PATCH unitário e em lote, filtro selected no GET, POST /divulgacoes só com grupos escolhidos, sync traz novos desmarcados (update_only)
-- [ ] 34-03-PLAN.md — Sync de grupos pela IA (serviço compartilhado com o admin, 202/409/422/503, meta.sync) + UI admin de escolha + divulgações do admin só com grupos escolhidos e backstop no model
+- [x] 34-03-PLAN.md — Sync de grupos pela IA (serviço compartilhado com o admin, 202/409/422/503, meta.sync) + UI admin de escolha + divulgações do admin só com grupos escolhidos e backstop no model
 - [ ] 34-04-PLAN.md — docs/api-ia.md final (reagendar = cancelar + criar), teste de sincronia com piso 17, isolamento cross-client da seleção, gate final e human-checks
 
 ---
