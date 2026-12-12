@@ -24,6 +24,7 @@
 - [ ] **Phase 29: Motor de Envio** - Disparo agendado grupo a grupo com intervalo aleatório, idempotência à prova de retry/deploy, revalidação de aprovação e conexão, e cancelamento respeitado
 - [ ] **Phase 30: Acompanhamento ao Vivo + Hardening** - Progresso do disparo ao vivo, reenvio manual por grupo, histórico por cliente, testes negativos cross-client e retenção de jobs falhados
 - [ ] **Phase 33: Upload de arquivo pela API de IA** - A IA envia o arquivo da arte (multipart) pela API para a arte entrar em aprovação já divulgável
+- [ ] **Phase 34: Edição completa pela API de IA**
 
 <details>
 <summary>✅ v1.0 MVP (Fases 1–6 + 2.1 + 3.1) — SHIPPED 2026-05-27</summary>
@@ -395,6 +396,16 @@ real como estão — nenhuma regra de negócio nova, isolamento SEG-01..04 prese
 Plans:
 - [x] 33-01-PLAN.md — POST /api/v1/ai/artes aceita media_file multipart (tracer, guard 400, compensação 503 storage_unavailable) + testes de integração
 - [x] 33-02-PLAN.md — docs/api-ia.md (upload, 503, limites) + gate final (rubocop, brakeman, suítes, escopo do diff) + human-check do proxy/S3
+
+### Phase 34: Edição completa pela API de IA
+
+**Goal:** A IA edita e aprova tudo pela API: altera a legenda da arte e troca a imagem (a arte volta para aprovação), aprova/reprova/reaprova, gerencia divulgações e sincroniza grupos do WhatsApp listando os da Evolution para o usuário (ou a IA) escolher quais entram. Reaproveita os endpoints das fases 32 e 33.
+**Requirements**: TBD
+**Depends on:** Phase 33
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 34 to break down)
 
 ---
 

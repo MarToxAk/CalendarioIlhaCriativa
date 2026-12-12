@@ -161,6 +161,7 @@ Phase 30: Acompanhamento ao Vivo + Hardening — Not started
 
 ### Roadmap Evolution
 
+- Phase 34 added 2026-12-12: Edição completa pela API de IA (editar legenda/imagem com volta para aprovação, aprovar/reprovar/reaprovar, divulgações, sincronizar grupos escolhendo quais entram)
 - Phase 33 added: Upload de arquivo pela API de IA (multipart em POST /api/v1/ai/artes; docs/api-ia.md precisa ser atualizado junto)
 - Phase 07.1 inserted after Phase 7: Fix: media_source params + destroy feedback + SC3 UI (URGENT)
 - v1.2 roadmap defined 2026-06-02: Phase 8 (bug aprovação) + Phase 9 (faixa de resumo)
