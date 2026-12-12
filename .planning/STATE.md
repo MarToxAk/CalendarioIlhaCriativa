@@ -6,16 +6,16 @@ current_phase: 33
 current_phase_name: Upload de arquivo pela API de IA
 current_plan: 2
 status: verifying
-stopped_at: Completed 34-01-PLAN.md
-last_updated: "2026-12-12T16:41:30.871Z"
+stopped_at: Completed 34-02-PLAN.md
+last_updated: "2026-12-12T16:45:41.158Z"
 last_activity: 2026-11-08
 last_activity_desc: Phase 33 execution started
-state_head: b7a9ba5e1409c1321278790fc9cbebe7689c27b4
+state_head: 2e8f77423f162f5ca3b62eacb007af7b4648ce21
 progress:
   total_phases: 10
   completed_phases: 2
   total_plans: 36
-  completed_plans: 33
+  completed_plans: 34
   percent: 20
 ---
 
@@ -240,6 +240,7 @@ Phase 30: Acompanhamento ao Vivo + Hardening — Not started
 | Phase 33 P01 | 25 min | 3 tasks | 2 files |
 | Phase 33 P02 | 12 min | 2 tasks | 1 files |
 | Phase 34 P01 | 35min | 3 tasks | 13 files |
+| Phase 34 P02 | 30min | 2 tasks | 14 files |
 
 ## Decisions
 
@@ -302,6 +303,8 @@ Phase 30: Acompanhamento ao Vivo + Hardening — Not started
 - [Phase 33]: Guard 400 para media_file que nao e ActionDispatch::Http::UploadedFile (T-33-01) — String atribuida ao anexo e tratada como signed blob id: 500 ou reaproveitamento de blob alheio
 - [Phase 33]: 33-02: a documentacao da API de IA nao cita expiracao da media_url nem limite de body do proxy (ambos nao verificados); proxy/S3 real ficam como human-check de fim de fase
 - [Phase 34]: 34-01: regra D-02 (volta para pending) no model Arte e chamada so pelo PATCH da IA; UI admin nao a adota
+- [Phase 34]: 34-02: whatsapp_groups.selected (default true); sync insere novos com selected false e usa update_only para nunca sobrescrever a escolha
+- [Phase 34]: 34-02: PATCH em lote de grupos e tudo ou nada (404 se um id sai do escopo da instancia do cliente), teto de 500 ids
 
 ## Quick Tasks Completed
 
@@ -318,8 +321,8 @@ Phase 30: Acompanhamento ao Vivo + Hardening — Not started
 
 ## Session
 
-**Last session:** 2026-12-12T16:41:29.548Z
-**Stopped at:** Completed 34-01-PLAN.md
+**Last session:** 2026-12-12T16:45:40.757Z
+**Stopped at:** Completed 34-02-PLAN.md
 **Resume file:** None
 
 ### Blockers
