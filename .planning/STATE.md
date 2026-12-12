@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v1.7
 milestone_name: WhatsApp Auto-Post + Deploy
-current_phase: 33
-current_phase_name: Upload de arquivo pela API de IA
-current_plan: 2
+current_phase: 34
+current_phase_name: Edição completa pela API de IA
+current_plan: 4
 status: verifying
-stopped_at: Completed 34-03-PLAN.md
-last_updated: "2026-12-12T16:50:08.117Z"
-last_activity: 2026-11-08
-last_activity_desc: Phase 33 execution started
-state_head: 0ee2c725f8d8f0ae69581353a590c36bc2054d3f
+stopped_at: Completed 34-04-PLAN.md
+last_updated: "2026-12-12T16:52:52.920Z"
+last_activity: 2026-12-12
+last_activity_desc: Phase 34 execution complete (4/4 plans) — ready for verification
+state_head: 17165ae9f56f17f83807fad9fcf268e8991736de
 progress:
   total_phases: 10
   completed_phases: 2
   total_plans: 36
-  completed_plans: 35
+  completed_plans: 36
   percent: 20
 ---
 
@@ -26,7 +26,7 @@ progress:
 See: .planning/PROJECT.md (updated 2026-08-29)
 
 **Core value:** O cliente consegue aprovar ou pedir alteração em cada arte sem precisar de conta — só com o link — e o admin vê tudo num só lugar.
-**Current focus:** Phase 33 — Upload de arquivo pela API de IA
+**Current focus:** Phase 34 — Edição completa pela API de IA
 
 ## Deferred Verification
 
@@ -39,18 +39,19 @@ See: .planning/PROJECT.md (updated 2026-08-29)
 | 31 | verification_deferred_human | /gsd-verify-work 31 |
 | 32 | verification_deferred_human | /gsd-verify-work 32 |
 | 33 | verification_deferred_human | /gsd-verify-work 33 |
+| 34 | verification_deferred_human | /gsd-verify-work 34 |
 
 ## Current Position
 
-Phase: 33 (Upload de arquivo pela API de IA) — EXECUTING
-Current Plan: 2
-Total Plans in Phase: 2
+Phase: 34 (Edição completa pela API de IA) — EXECUTED
+Current Plan: 4
+Total Plans in Phase: 4
 
 Status: Phase complete — ready for verification
   para o CI; testes não executados localmente)
   Fases 25/26/29/30/31 do milestone v1.7 seguem com verification_deferred_human (ver "Deferred
   Verification" acima) — não bloqueiam a execução da fase 32.
-Last activity: 2026-11-08 — Phase 33 execution started
+Last activity: 2026-12-12 — Phase 34 execution complete (plans 34-01..34-04; gate local verde: 739 runs, 0 failures; CI é a autoridade)
   "Desvincular WhatsApp" (ação #unlink desvincula localmente sem tocar Evolution; linha
   :unpaired = "sem instância"; re-provisão idempotente)
 
@@ -242,6 +243,7 @@ Phase 30: Acompanhamento ao Vivo + Hardening — Not started
 | Phase 34 P01 | 35min | 3 tasks | 13 files |
 | Phase 34 P02 | 30min | 2 tasks | 14 files |
 | Phase 34 P03 | 40min | 3 tasks | 16 files |
+| Phase 34 P04 | 35min | 3 tasks | 3 files |
 
 ## Decisions
 
@@ -322,8 +324,8 @@ Phase 30: Acompanhamento ao Vivo + Hardening — Not started
 
 ## Session
 
-**Last session:** 2026-12-12T16:50:07.669Z
-**Stopped at:** Completed 34-03-PLAN.md
+**Last session:** 2026-12-12T16:52:52.455Z
+**Stopped at:** Completed 34-04-PLAN.md
 **Resume file:** None
 
 ### Blockers
