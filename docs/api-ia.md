@@ -186,6 +186,33 @@ Só devolve artes com status `approved`, em ordem crescente de `scheduled_on`. C
 `platform`: `instagram`, `facebook`, `linkedin`, `whatsapp`. `media_type`: `image`, `video`, `caption_only`.
 `status`: `pending`, `approved`, `change_requested`, `revised`. `media_source_type`: `upload`, `link` ou `null`.
 
+#### `GET /artes/:id` — consultar uma arte
+
+Devolve a arte em `data` (mesmo objeto do `POST /artes`), em **qualquer status**. Use depois de editar para
+conferir o estado. Id inexistente: 404.
+
+#### `PATCH /artes/:id` — editar uma arte
+
+`PUT /artes/:id` é aceito como sinônimo do PATCH. Envie só os campos que quer mudar (JSON):
+
+| Campo | Descrição |
+|---|---|
+| `caption`, `title` | Texto da legenda e título |
+| `scheduled_on`, `approval_deadline` | Datas, `YYYY-MM-DD` |
+| `platform` | `instagram`, `facebook`, `linkedin` ou `whatsapp` |
+| `media_type` | `image`, `video` ou `caption_only` |
+| `external_url` | Link da mídia (começa com `http://` ou `https://`) |
+
+`client_id` e `status` não são aceitos (são ignorados): a arte não troca de cliente e o status só muda pelas
+respostas de aprovação.
+
+**Volta para aprovação:** se `caption`, `external_url` ou `media_type` mudarem, a arte volta para `pending` e o
+histórico de respostas de aprovação é mantido. A resposta traz `meta.returned_to_pending` (`true` ou `false`):
+quando `true`, a arte precisa ser aprovada de novo. Mudar só `title`, datas ou `platform` não altera o status.
+
+**Erros:** 400 `bad_request` sem nenhum campo para alterar, ou com `platform`/`media_type` fora da lista; 404 para id
+inexistente; 422 `validation_error` quando uma regra da arte falha.
+
 #### `POST /artes` — criar uma arte
 
 | Parâmetro | Obrigatório | Descrição |

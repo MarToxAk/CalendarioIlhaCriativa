@@ -43,6 +43,28 @@ class Arte < ApplicationRecord
     size: { less_than: 50.megabytes, message: "deve ter menos de 50MB" },
     if: -> { media_file.attached? }
 
+  # D-02 (fase 34): atributos cuja mudança invalida uma aprovação já dada. Legenda, link e tipo
+  # de mídia (mais o arquivo anexado, tratado em content_changed_for_approval?).
+  APPROVAL_CONTENT_ATTRIBUTES = %w[caption external_url media_type].freeze
+
+  # True quando a edição em memória altera o que o cliente aprovou. attachment_changes é a API
+  # interna estável do Active Storage (também usada pela gem active_storage_validations); ela
+  # registra a troca ou remoção do arquivo antes do save.
+  def content_changed_for_approval?
+    (changed & APPROVAL_CONTENT_ATTRIBUTES).any? || attachment_changes.key?("media_file")
+  end
+
+  # D-02: editar legenda ou mídia volta a arte para aprovação. Só atribui o status (sem salvar)
+  # e devolve true quando houve a volta; o histórico de approval_responses é mantido (nada é
+  # apagado). Regra chamada pelo PATCH da API de IA; a UI admin não a usa (editar uma arte
+  # change_requested continua seguindo o fluxo mark_revised da fase 19).
+  def return_to_pending_if_content_changed
+    return false if pending? || !content_changed_for_approval?
+
+    self.status = :pending
+    true
+  end
+
   private
 
   def broadcasts_revised_to_all

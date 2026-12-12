@@ -483,7 +483,178 @@ class Api::V1::Ai::ArtesControllerTest < ActionDispatch::IntegrationTest
     assert_equal 401, response.status
   end
 
+  # ---------------------------------------------------------------------------
+  # GET /api/v1/ai/artes/:id e PATCH /api/v1/ai/artes/:id — fase 34 (D-01, D-02, D-07)
+  # ---------------------------------------------------------------------------
+
+  test "PATCH caption de arte approved volta para pending e mantém o histórico (D-02)" do
+    arte = create_arte!(status: :pending)
+    arte.approval_responses.create!(decision: :approved)
+    assert arte.reload.approved?
+
+    assert_no_difference "ApprovalResponse.count" do
+      patch "/api/v1/ai/artes/#{arte.id}", params: { caption: "Nova legenda" }.to_json, headers: @auth_headers
+    end
+
+    assert_equal 200, response.status
+    body = response.parsed_body
+    assert_equal "Nova legenda", body.dig("data", "caption")
+    assert_equal "pending", body.dig("data", "status")
+    assert_equal true, body.dig("meta", "returned_to_pending")
+    assert_equal [], body["errors"]
+    assert arte.reload.pending?
+  end
+
+  test "PATCH só de title em arte approved mantém approved" do
+    arte = create_arte!(status: :approved)
+
+    patch "/api/v1/ai/artes/#{arte.id}", params: { title: "Só o título" }.to_json, headers: @auth_headers
+
+    assert_equal 200, response.status
+    body = response.parsed_body
+    assert_equal "approved", body.dig("data", "status")
+    assert_equal "Só o título", body.dig("data", "title")
+    assert_equal false, body.dig("meta", "returned_to_pending")
+  end
+
+  test "PUT é aceito como sinônimo do PATCH" do
+    arte = create_arte!(status: :approved)
+
+    put "/api/v1/ai/artes/#{arte.id}", params: { caption: "Via PUT" }.to_json, headers: @auth_headers
+
+    assert_equal 200, response.status
+    assert_equal "pending", response.parsed_body.dig("data", "status")
+  end
+
+  test "PATCH ignora status e client_id (T-34-01)" do
+    outro_cliente = Client.create!(name: "Outro Cliente Patch", password: "OutroPatch123!", active: true)
+    arte = create_arte!(status: :pending)
+
+    patch "/api/v1/ai/artes/#{arte.id}",
+          params:  { caption: "x", status: "approved", client_id: outro_cliente.id }.to_json,
+          headers: @auth_headers
+
+    assert_equal 200, response.status
+    arte.reload
+    assert arte.pending?
+    assert_equal @client.id, arte.client_id
+    assert_equal "x", arte.caption
+  end
+
+  test "PATCH sem campos retorna 400" do
+    arte = create_arte!(status: :approved)
+
+    patch "/api/v1/ai/artes/#{arte.id}", params: {}.to_json, headers: @auth_headers
+
+    assert_equal 400, response.status
+    assert_equal "bad_request", response.parsed_body.dig("errors", 0, "code")
+    assert_includes response.parsed_body.dig("errors", 0, "detail"), "Informe ao menos um campo"
+    assert arte.reload.approved?
+  end
+
+  test "PATCH com platform inválido retorna 400 sem alterar a arte" do
+    arte = create_arte!(status: :approved, caption: "Original")
+
+    patch "/api/v1/ai/artes/#{arte.id}",
+          params:  { caption: "Mudou", platform: "tiktok" }.to_json,
+          headers: @auth_headers
+
+    assert_equal 400, response.status
+    assert_equal "platform inválido. Use: instagram, facebook, linkedin, whatsapp.",
+                 response.parsed_body.dig("errors", 0, "detail")
+    arte.reload
+    assert_equal "Original", arte.caption
+    assert arte.approved?
+  end
+
+  test "PATCH com media_type inválido retorna 400 sem alterar a arte" do
+    arte = create_arte!(status: :approved)
+
+    patch "/api/v1/ai/artes/#{arte.id}", params: { media_type: "gif" }.to_json, headers: @auth_headers
+
+    assert_equal 400, response.status
+    assert_equal "media_type inválido. Use: image, video, caption_only.",
+                 response.parsed_body.dig("errors", 0, "detail")
+    assert arte.reload.approved?
+  end
+
+  test "PATCH em arte inexistente retorna 404" do
+    patch "/api/v1/ai/artes/0", params: { caption: "x" }.to_json, headers: @auth_headers
+
+    assert_equal 404, response.status
+    assert_equal "not_found", response.parsed_body.dig("errors", 0, "code")
+  end
+
+  test "PATCH sem chave retorna 401" do
+    arte = create_arte!(status: :approved)
+
+    patch "/api/v1/ai/artes/#{arte.id}",
+          params:  { caption: "x" }.to_json,
+          headers: { "Content-Type" => "application/json" }
+
+    assert_equal 401, response.status
+    assert arte.reload.approved?
+  end
+
+  test "GET /artes/:id devolve arte pending com as mesmas chaves do POST" do
+    post "/api/v1/ai/artes",
+         params: {
+           scheduled_on: Date.current.to_s, platform: "instagram", media_type: "image",
+           client_id: @client.id, external_url: "https://example.com/chaves.jpg"
+         }.to_json,
+         headers: @auth_headers
+    assert_equal 201, response.status
+    chaves_do_post = response.parsed_body["data"].keys.sort
+
+    arte = create_arte!(status: :pending)
+    get "/api/v1/ai/artes/#{arte.id}", headers: @auth_headers
+
+    assert_equal 200, response.status
+    assert_equal chaves_do_post, response.parsed_body["data"].keys.sort
+    assert_equal "pending", response.parsed_body.dig("data", "status")
+    assert_equal [], response.parsed_body["errors"]
+  end
+
+  test "GET /artes/:id devolve arte em qualquer status" do
+    %i[approved change_requested revised].each do |status|
+      arte = create_arte!(status: status)
+      get "/api/v1/ai/artes/#{arte.id}", headers: @auth_headers
+
+      assert_equal 200, response.status
+      assert_equal status.to_s, response.parsed_body.dig("data", "status")
+    end
+  end
+
+  test "GET /artes/:id inexistente retorna 404" do
+    get "/api/v1/ai/artes/0", headers: @auth_headers
+
+    assert_equal 404, response.status
+  end
+
+  test "GET /artes/:id sem chave retorna 401" do
+    arte = create_arte!(status: :pending)
+
+    get "/api/v1/ai/artes/#{arte.id}", headers: { "Content-Type" => "application/json" }
+
+    assert_equal 401, response.status
+  end
+
   private
+
+  # Arte só com external_url (sem anexo) para o cliente do setup.
+  def create_arte!(status:, **attrs)
+    Arte.create!(
+      {
+        title:        "Arte de teste",
+        scheduled_on: Date.current,
+        platform:     :instagram,
+        media_type:   :image,
+        external_url: "https://example.com/#{SecureRandom.hex(4)}.jpg",
+        client:       @client,
+        status:       status
+      }.merge(attrs)
+    )
+  end
 
   # Rejeição sem nenhum efeito: nem Arte, Blob, Attachment nem job. Sempre a forma de bloco
   # de assert_no_enqueued_jobs (lição CR-02 da fase 32).

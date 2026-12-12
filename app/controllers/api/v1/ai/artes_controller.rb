@@ -11,6 +11,17 @@
 # - Se o arquivo não puder ser gravado, a resposta é 503 storage_unavailable e a arte é
 #   removida (um novo POST não duplica). Se a remoção também falhar, o 503 avisa que a arte
 #   pode ter ficado criada, em vez de prometer que nada foi criado.
+#
+# Fase 34 (edição completa pela API de IA):
+# - GET /artes/:id devolve qualquer arte, em qualquer status, para a IA conferir o estado
+#   depois de editar (D-07). Busca agência-wide: a chave ak_ é única da agência.
+# - PATCH (e PUT, sinônimo) /artes/:id altera title, caption, scheduled_on, approval_deadline,
+#   platform, media_type e external_url (D-01). client_id e status nunca são aceitos: o status
+#   só muda por approval_responses/mark_revised e a arte não troca de cliente.
+# - Se legenda, link ou tipo de mídia mudaram, a arte volta para pending e o histórico de
+#   approval_responses fica intacto (D-02, regra em Arte#return_to_pending_if_content_changed);
+#   meta.returned_to_pending informa se a volta aconteceu.
+# - PATCH sem nenhum campo editável, ou com platform/media_type fora do enum, é 400.
 
 class Api::V1::Ai::ArtesController < Api::V1::Ai::BaseController
   # Falhas do envio dos bytes ao storage (Disk, S3/MinIO). Resolvidas por nome na hora do
@@ -60,6 +71,11 @@ class Api::V1::Ai::ArtesController < Api::V1::Ai::BaseController
     )
   end
 
+  # D-07: qualquer status. Id inexistente cai no 404 herdado.
+  def show
+    render_envelope(data: Api::V1::Ai::ArteSerializer.serialize(Arte.find(params[:id])))
+  end
+
   def create
     return render_media_file_invalid if media_file_param_invalid?
 
@@ -85,7 +101,60 @@ class Api::V1::Ai::ArtesController < Api::V1::Ai::BaseController
     render_envelope(data: Api::V1::Ai::ArteSerializer.serialize(@arte), status: :created)
   end
 
+  # D-01/D-02: edita a arte; se o conteúdo aprovável mudou, ela volta para pending.
+  def update
+    attrs = edit_params
+    return if enum_param_invalid?(attrs)
+    return render_nothing_to_change if attrs.empty?
+
+    arte = Arte.find(params[:id])
+    returned = false
+    # with_lock recarrega a linha (FOR UPDATE): atribuir só depois dele. Sem return dentro do
+    # bloco (no Rails 7.1+ ele faria commit).
+    arte.with_lock do
+      arte.assign_attributes(attrs)
+      returned = arte.return_to_pending_if_content_changed
+      arte.save!
+    end
+
+    render_envelope(
+      data: Api::V1::Ai::ArteSerializer.serialize(arte),
+      meta: { returned_to_pending: returned }
+    )
+  end
+
   private
+
+  # Campos editáveis pelo PATCH: os do POST menos client_id; status nunca (T-34-01).
+  def edit_params
+    params.permit(:title, :caption, :scheduled_on, :approval_deadline, :platform, :media_type, :external_url)
+  end
+
+  # Atribuir valor fora do enum levanta ArgumentError (500): valida antes. Devolve true
+  # (e já respondeu 400) quando algum enum veio inválido.
+  def enum_param_invalid?(attrs)
+    { platform: Arte.platforms, media_type: Arte.media_types }.each do |field, mapping|
+      value = attrs[field]
+      next if value.blank? || mapping.key?(value.to_s)
+
+      render_error(
+        code:   "bad_request",
+        detail: "#{field} inválido. Use: #{mapping.keys.join(', ')}.",
+        status: :bad_request
+      )
+      return true
+    end
+    false
+  end
+
+  def render_nothing_to_change
+    render_error(
+      code:   "bad_request",
+      detail: "Informe ao menos um campo para alterar: caption, title, scheduled_on, approval_deadline, " \
+              "platform, media_type, external_url ou media_file.",
+      status: :bad_request
+    )
+  end
 
   def arte_params
     params.permit(
