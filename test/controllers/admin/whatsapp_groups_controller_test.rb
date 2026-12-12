@@ -168,6 +168,22 @@ class AdminWhatsappGroupsControllerTest < ActionDispatch::IntegrationTest
     Rails.cache.delete("wa_groups_sync_#{nome_compartilhado}")
   end
 
+  test "sync com falha ao enfileirar mostra o alert e volta o estado para idle" do
+    @instance = @client.create_whatsapp_instance!(
+      instance_name: WhatsappInstance.evolution_name_for(@client),
+      connection_state: :connected
+    )
+    Rails.cache.delete("wa_groups_sync_#{@instance.instance_name}")
+
+    Whatsapp::SyncGroupsJob.stub(:perform_later, ->(*) { raise "fila indisponível" }) do
+      post sync_admin_client_whatsapp_groups_path(@client)
+    end
+
+    assert_redirected_to admin_client_whatsapp_groups_path(@client)
+    assert_equal "Não foi possível iniciar a sincronização. Tente de novo em instantes.", flash[:alert]
+    assert @instance.reload.groups_sync_idle?
+  end
+
   # --- #sync_status ------------------------------------------------------
 
   test "sync_status devolve exatamente as 4 chaves esperadas, sem nomes/JIDs de grupo" do

@@ -16,45 +16,24 @@ class Admin::WhatsappGroupsController < Admin::BaseController
                                  .order(Arel.sql("subject ASC NULLS LAST")).order(:remote_jid)
   end
 
-  # Dispara Whatsapp::SyncGroupsJob em background (GRUPO-01). Instância
-  # ausente/não conectada NUNCA enfileira -- guard cedo, sem gravar estado.
-  # Guard de cache de 15s (Pitfall 8) evita duplo-clique/sync-spam: só
-  # prossegue se conseguiu ESCREVER a chave (mesmo precedente de
-  # #pull_fresh_qr, T-26-15). Esse TTL é mais curto que a pior duração
-  # possível do job (3 tentativas x 30s de retry_on + timeouts HTTP), então
-  # o guard sozinho não impede um segundo job concorrente para a mesma
-  # instância depois que a chave expira -- o check em groups_sync_syncing?
-  # cobre exatamente essa janela, gate no estado real em vez de um TTL fixo
-  # (WR-02 do code review da fase 27).
+  # Dispara Whatsapp::SyncGroupsJob em background (GRUPO-01). Todo o guard
+  # (instância conectada, gate de irmãs, cache de 15s, estado syncing) vive em
+  # Whatsapp::GroupSyncRequest, o mesmo serviço do endpoint da IA (fase 34, D-11);
+  # aqui só se traduz o resultado para o flash.
   def sync
-    if @instance.nil? || !@instance.connected?
-      return redirect_to admin_client_whatsapp_groups_path(@client),
-             alert: "A instância está desconectada. Reconecte o número antes de sincronizar os grupos."
+    case Whatsapp::GroupSyncRequest.call(@instance)
+    when :not_connected
+      redirect_to admin_client_whatsapp_groups_path(@client),
+                  alert: "A instância está desconectada. Reconecte o número antes de sincronizar os grupos."
+    when :already_syncing
+      redirect_to admin_client_whatsapp_groups_path(@client), notice: "Sincronização já em andamento."
+    when :enqueue_failed
+      redirect_to admin_client_whatsapp_groups_path(@client),
+                  alert: "Não foi possível iniciar a sincronização. Tente de novo em instantes."
+    else
+      redirect_to admin_client_whatsapp_groups_path(@client),
+                  notice: "Sincronização iniciada. Os grupos aparecem aqui em instantes."
     end
-
-    # 31-REVIEW.md WR-02: o guard tem que enxergar TODAS as linhas-irmãs
-    # (mesmo instance_name/conexão física), não só a linha do cliente atual --
-    # com instância compartilhada, cada irmã tem seu próprio id e seu próprio
-    # groups_sync_state, então checar só `@instance.groups_sync_syncing?`
-    # deixaria cada cliente passar pelo guard independentemente e disparar seu
-    # próprio Whatsapp::SyncGroupsJob para a MESMA conexão física ao mesmo
-    # tempo -- correndo com batch_started_at diferentes na passada de
-    # desativação do GroupSynchronizer. `siblings` inclui `@instance` (D-05),
-    # então continua cobrindo o caso "esta própria linha está syncing".
-    if @instance.siblings.groups_sync_syncing.exists?
-      return redirect_to admin_client_whatsapp_groups_path(@client), notice: "Sincronização já em andamento."
-    end
-
-    # Mesma razão acima para o cache key: `instance_name` (não `id`) garante
-    # que o guard de 15s também barra um segundo clique vindo do painel de
-    # OUTRO cliente-irmão, não só re-cliques do mesmo cliente.
-    return redirect_to(admin_client_whatsapp_groups_path(@client), notice: "Sincronização já em andamento.") \
-      unless Rails.cache.write("wa_groups_sync_#{@instance.instance_name}", true, unless_exist: true, expires_in: 15.seconds)
-
-    @instance.update!(groups_sync_state: :syncing, groups_sync_error: nil)
-    Whatsapp::SyncGroupsJob.perform_later(@instance)
-    redirect_to admin_client_whatsapp_groups_path(@client),
-                notice: "Sincronização iniciada. Os grupos aparecem aqui em instantes."
   end
 
   # Prova canônica do isolamento cross-client da fase (GRUPO-03/SC5): o único

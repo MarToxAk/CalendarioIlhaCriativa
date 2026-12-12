@@ -64,8 +64,39 @@ class Api::V1::Ai::ClientsController < Api::V1::Ai::BaseController
 
     render_envelope(
       data: Api::V1::Ai::WhatsappGroupSerializer.serialize_collection(@groups),
-      meta: { pagination: pagination_meta(@pagy) }
+      meta: { pagination: pagination_meta(@pagy), sync: sync_status(client.whatsapp_instance) }
     )
+  end
+
+  # Fase 34 (D-11, D-13): dispara a sincronizacao dos grupos pelo MESMO servico do botao do admin
+  # (Whatsapp::GroupSyncRequest: instancia conectada, nenhuma irma da mesma conexao sincronizando e
+  # cache de 15 s por instance_name). 202 com o estado do sync; a IA acompanha por polling em
+  # GET .../whatsapp_groups (meta.sync). 409 sync_in_progress se ja ha sync, 422 validation_error se
+  # o cliente nao tem WhatsApp conectado, 503 enqueue_failed se o job nao entrou na fila (o estado
+  # volta para idle, entao um novo pedido nao fica bloqueado). Grupos novos chegam desmarcados.
+  def sync_whatsapp_groups
+    client   = Client.find(params[:id])
+    instance = client.whatsapp_instance
+
+    case Whatsapp::GroupSyncRequest.call(instance)
+    when :not_connected
+      render_error(
+        code: "validation_error", field: "base", status: :unprocessable_entity,
+        detail: "O WhatsApp deste cliente não está conectado. Peça ao humano para parear o número no painel antes de sincronizar."
+      )
+    when :already_syncing
+      render_error(
+        code: "sync_in_progress", status: :conflict,
+        detail: "Sincronização já em andamento. Acompanhe por GET /clients/:id/whatsapp_groups (meta.sync)."
+      )
+    when :enqueue_failed
+      render_error(
+        code: "enqueue_failed", status: :service_unavailable,
+        detail: "Não foi possível iniciar a sincronização. Tente de novo em instantes."
+      )
+    else
+      render_envelope(data: sync_status(instance.reload), status: :accepted)
+    end
   end
 
   # Fase 34 (D-11): marca ou desmarca UM grupo para divulgacao. O grupo e resolvido SO pela linha de
@@ -122,6 +153,16 @@ class Api::V1::Ai::ClientsController < Api::V1::Ai::BaseController
   end
 
   private
+
+  # Estado local do sync (so 3 chaves; nada de nomes, JIDs, token ou pareamento -- T-34-23).
+  # Instancia ausente devolve os defaults.
+  def sync_status(instance)
+    {
+      syncing:   instance&.groups_sync_syncing? || false,
+      synced_at: instance&.groups_synced_at&.iso8601,
+      error:     instance&.groups_sync_error
+    }
+  end
 
   def bad_request(detail)
     render_error(code: "bad_request", detail: detail, status: :bad_request)

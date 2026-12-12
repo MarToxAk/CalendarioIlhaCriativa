@@ -19,6 +19,8 @@ class Api::V1::Ai::ClientsControllerTest < ActionDispatch::IntegrationTest
 
   teardown do
     ENV["AI_API_KEY"] = @original_ai_key
+    # Chave do guard de 15 s do sync (compartilhada entre testes que usam o mesmo instance_name).
+    [ @client, @another_client ].each { |c| Rails.cache.delete("wa_groups_sync_#{WhatsappInstance.evolution_name_for(c)}") }
   end
 
   # ---------------------------------------------------------------------------
@@ -523,6 +525,152 @@ class Api::V1::Ai::ClientsControllerTest < ActionDispatch::IntegrationTest
 
     patch "/api/v1/ai/clients/0/whatsapp_groups", params: { selected_ids: [ 1 ] }.to_json, headers: @auth_headers
     assert_equal 404, response.status
+  end
+
+  # --- POST /whatsapp_groups/sync (fase 34, D-11, D-13) ---------------------------------
+
+  test "POST /whatsapp_groups/sync sem autenticação retorna 401" do
+    post "/api/v1/ai/clients/#{@client.id}/whatsapp_groups/sync", headers: { "Content-Type" => "application/json" }
+
+    assert_equal 401, response.status
+  end
+
+  test "POST /whatsapp_groups/sync de cliente inexistente retorna 404" do
+    assert_no_enqueued_jobs do
+      post "/api/v1/ai/clients/0/whatsapp_groups/sync", headers: @auth_headers
+    end
+
+    assert_equal 404, response.status
+  end
+
+  test "POST /whatsapp_groups/sync com instância conectada enfileira o job e responde 202 com o estado" do
+    instance = build_instance_with_groups!(@client, [])
+    Rails.cache.delete("wa_groups_sync_#{instance.instance_name}")
+
+    assert_enqueued_with(job: Whatsapp::SyncGroupsJob, args: [ instance ]) do
+      post "/api/v1/ai/clients/#{@client.id}/whatsapp_groups/sync", headers: @auth_headers
+    end
+
+    assert_equal 202, response.status
+    assert_equal [], response.parsed_body["errors"]
+    assert_equal %w[error synced_at syncing], response.parsed_body["data"].keys.sort
+    assert_equal true, response.parsed_body.dig("data", "syncing")
+    assert instance.reload.groups_sync_syncing?
+  end
+
+  test "POST /whatsapp_groups/sync com a própria instância já syncing retorna 409 sem enfileirar" do
+    instance = build_instance_with_groups!(@client, [])
+    instance.update!(groups_sync_state: :syncing)
+    Rails.cache.delete("wa_groups_sync_#{instance.instance_name}")
+
+    assert_no_enqueued_jobs do
+      post "/api/v1/ai/clients/#{@client.id}/whatsapp_groups/sync", headers: @auth_headers
+    end
+
+    assert_equal 409, response.status
+    assert_equal "sync_in_progress", response.parsed_body.dig("errors", 0, "code")
+    assert_nil response.parsed_body["data"]
+  end
+
+  test "POST /whatsapp_groups/sync com uma irmã (mesmo instance_name, outro cliente) syncing retorna 409 sem enfileirar" do
+    nome = WhatsappInstance.evolution_name_for(@client)
+    instance = build_instance_with_groups!(@client, [], instance_name: nome)
+    irma = build_instance_with_groups!(@another_client, [], instance_name: nome)
+    irma.update!(groups_sync_state: :syncing)
+    Rails.cache.delete("wa_groups_sync_#{nome}")
+
+    assert_no_enqueued_jobs do
+      post "/api/v1/ai/clients/#{@client.id}/whatsapp_groups/sync", headers: @auth_headers
+    end
+
+    assert_equal 409, response.status
+    assert_equal "sync_in_progress", response.parsed_body.dig("errors", 0, "code")
+    assert instance.reload.groups_sync_idle?
+  end
+
+  test "POST /whatsapp_groups/sync repetido dentro de 15 s retorna 409 e enfileira só um job" do
+    instance = build_instance_with_groups!(@client, [])
+    Rails.cache.delete("wa_groups_sync_#{instance.instance_name}")
+
+    post "/api/v1/ai/clients/#{@client.id}/whatsapp_groups/sync", headers: @auth_headers
+    assert_equal 202, response.status
+    # Libera o gate de estado: so a chave de cache de 15 s barra o segundo pedido.
+    instance.update!(groups_sync_state: :idle)
+
+    assert_no_enqueued_jobs do
+      post "/api/v1/ai/clients/#{@client.id}/whatsapp_groups/sync", headers: @auth_headers
+    end
+
+    assert_equal 409, response.status
+  end
+
+  test "POST /whatsapp_groups/sync com instância desconectada retorna 422 sem enfileirar e sem mudar o estado" do
+    instance = @client.create_whatsapp_instance!(
+      instance_name:    WhatsappInstance.evolution_name_for(@client),
+      connection_state: :disconnected
+    )
+
+    assert_no_enqueued_jobs do
+      post "/api/v1/ai/clients/#{@client.id}/whatsapp_groups/sync", headers: @auth_headers
+    end
+
+    assert_equal 422, response.status
+    error = response.parsed_body["errors"].first
+    assert_equal "validation_error", error["code"]
+    assert_equal "base", error["field"]
+    assert instance.reload.groups_sync_idle?
+  end
+
+  test "POST /whatsapp_groups/sync de cliente sem instância retorna 422 sem enfileirar" do
+    assert_nil @client.whatsapp_instance
+
+    assert_no_enqueued_jobs do
+      post "/api/v1/ai/clients/#{@client.id}/whatsapp_groups/sync", headers: @auth_headers
+    end
+
+    assert_equal 422, response.status
+    assert_equal "validation_error", response.parsed_body.dig("errors", 0, "code")
+  end
+
+  test "POST /whatsapp_groups/sync com falha ao enfileirar retorna 503 e volta o estado para idle" do
+    instance = build_instance_with_groups!(@client, [])
+    Rails.cache.delete("wa_groups_sync_#{instance.instance_name}")
+
+    Whatsapp::SyncGroupsJob.stub(:perform_later, ->(*) { raise "fila indisponível" }) do
+      post "/api/v1/ai/clients/#{@client.id}/whatsapp_groups/sync", headers: @auth_headers
+    end
+
+    assert_equal 503, response.status
+    assert_equal "enqueue_failed", response.parsed_body.dig("errors", 0, "code")
+    assert instance.reload.groups_sync_idle?, "o estado nao pode ficar preso em syncing"
+
+    # Sem estado preso nem chave de cache, um novo pedido passa.
+    assert_enqueued_with(job: Whatsapp::SyncGroupsJob) do
+      post "/api/v1/ai/clients/#{@client.id}/whatsapp_groups/sync", headers: @auth_headers
+    end
+    assert_equal 202, response.status
+  end
+
+  test "GET /whatsapp_groups traz meta.sync com exatamente syncing, synced_at e error" do
+    instance = build_instance_with_groups!(@client, [ { remote_jid: "m-1@g.us", subject: "Um" } ])
+    instance.update!(groups_sync_state: :sync_error, groups_sync_error: "transient")
+
+    get "/api/v1/ai/clients/#{@client.id}/whatsapp_groups", headers: @auth_headers
+
+    assert_equal 200, response.status
+    sync = response.parsed_body.dig("meta", "sync")
+    assert_equal %w[error synced_at syncing], sync.keys.sort
+    assert_equal false, sync["syncing"]
+    assert_equal "transient", sync["error"]
+    assert_equal instance.groups_synced_at.iso8601, sync["synced_at"]
+    assert response.parsed_body["meta"].key?("pagination")
+  end
+
+  test "GET /whatsapp_groups de cliente sem instância traz meta.sync com os defaults" do
+    get "/api/v1/ai/clients/#{@client.id}/whatsapp_groups", headers: @auth_headers
+
+    assert_equal 200, response.status
+    assert_equal({ "syncing" => false, "synced_at" => nil, "error" => nil }, response.parsed_body.dig("meta", "sync"))
   end
 
   private

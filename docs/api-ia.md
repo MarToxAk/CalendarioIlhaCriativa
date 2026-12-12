@@ -47,6 +47,7 @@ Em erro, `data` é `null` e `errors` traz objetos `{ "code", "detail", "field" }
 | 401 | `unauthorized` | Chave ausente ou inválida |
 | 404 | `not_found` | Recurso inexistente, ou id de outro cliente |
 | 404 | `page_out_of_range` | `page` maior que o total de páginas |
+| 409 | `sync_in_progress` | Já há uma sincronização de grupos em andamento para a conexão do cliente |
 | 422 | `validation_error` | Regra de negócio falhou (ver `detail` e `field`) |
 | 429 | `too_many_requests` | Limite de 60 pedidos por minuto por chave. Aguarde e tente de novo |
 | 503 | `enqueue_failed` | O disparo não pôde ser enfileirado; a divulgação foi cancelada |
@@ -351,6 +352,30 @@ Parâmetro opcional `selected`: `true` (padrão, só os escolhidos, os ids váli
 (só os desmarcados) ou `all` (os dois, com o flag em cada item). Outro valor: 400 `bad_request`. Grupos inativos nunca
 são listados. Os grupos novos trazidos pela sincronização com o WhatsApp chegam **desmarcados**
 (`selected: false`) e a sincronização nunca desfaz uma escolha já feita.
+
+A resposta traz também o estado da sincronização em `meta.sync`, para acompanhar por polling depois do `POST .../sync`:
+
+```json
+{ "data": [ ], "meta": { "pagination": { }, "sync": { "syncing": false, "synced_at": "2026-12-12T14:05:00Z", "error": null } }, "errors": [ ] }
+```
+
+`syncing` é `true` enquanto a sincronização roda; `synced_at` é o fim da última sincronização bem-sucedida (`null` se
+nunca houve); `error` é um código curto da última falha (por exemplo `not_connected` ou `transient`) ou `null`.
+
+#### `POST /clients/:id/whatsapp_groups/sync` — sincroniza os grupos com o WhatsApp
+
+Sem corpo. Dispara a mesma sincronização do botão **Sincronizar** do painel: busca a lista atual de grupos no WhatsApp
+em segundo plano (pode levar até cerca de 40 segundos). Acompanhe por `GET /clients/:id/whatsapp_groups` até
+`meta.sync.syncing` voltar a `false`; os grupos **novos** chegam desmarcados (`selected: false`) e só entram em
+divulgações depois de marcados.
+
+- 202 com o estado do sync em `data` (`syncing`, `synced_at`, `error`).
+- 409 `sync_in_progress` se já há sincronização em andamento (inclusive pedida por outro cliente da mesma conexão, ou
+  um pedido repetido em menos de 15 segundos). Espere e consulte `meta.sync`; não repita em seguida.
+- 422 `validation_error` (`field: "base"`) se o cliente não tem WhatsApp conectado: avise o humano para parear o
+  número no painel.
+- 503 `enqueue_failed` se a sincronização não pôde ser enfileirada; nada ficou em andamento e é seguro tentar de novo.
+- 404 para cliente inexistente.
 
 #### `PATCH /clients/:id/whatsapp_groups/:group_id` — marca ou desmarca um grupo para divulgação
 
