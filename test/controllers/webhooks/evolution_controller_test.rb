@@ -32,7 +32,7 @@ class Webhooks::EvolutionControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "segredo errado + instance_name inexistente no banco AINDA retorna 401 (a query não roda antes do check de segredo)" do
-    nome_inexistente = "livia_client_#{SecureRandom.hex(8)}"
+    nome_inexistente = "divulgacoes_client_#{SecureRandom.hex(8)}"
     assert_no_difference "WhatsappInstance.count" do
       # A prova real é que o find_by NUNCA roda antes do check de segredo — se
       # rodasse antes, um instance_name que não existe no banco teria o mesmo
@@ -50,7 +50,7 @@ class Webhooks::EvolutionControllerTest < ActionDispatch::IntegrationTest
   # --- 204 silencioso para instância desconhecida (Pitfall 9) --------------
 
   test "segredo correto + instance_name desconhecido retorna 204 sem corpo" do
-    nome_desconhecido = "livia_client_#{SecureRandom.hex(8)}"
+    nome_desconhecido = "divulgacoes_client_#{SecureRandom.hex(8)}"
     secret_correto = WhatsappInstance.webhook_secret_for(nome_desconhecido)
     post "/webhooks/evolution",
       params: { instance: nome_desconhecido, event: "connection.update", data: { state: "open" } },

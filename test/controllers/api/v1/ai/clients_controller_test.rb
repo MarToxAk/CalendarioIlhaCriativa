@@ -225,7 +225,7 @@ class Api::V1::Ai::ClientsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "GET /whatsapp_groups isola clientes-irmãos que compartilham o instance_name (fase 31)" do
-    shared_name = "livia_client_sibling_#{SecureRandom.hex(4)}"
+    shared_name = "divulgacoes_client_sibling_#{SecureRandom.hex(4)}"
     build_instance_with_groups!(@client, [ { remote_jid: "irmao-a@g.us", subject: "Grupo do Irmão A" } ],
                                 instance_name: shared_name)
     build_instance_with_groups!(@another_client, [ { remote_jid: "irmao-b@g.us", subject: "Grupo do Irmão B" } ],

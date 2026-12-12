@@ -1,7 +1,7 @@
 require "test_helper"
 
 class SessionsControllerTest < ActionDispatch::IntegrationTest
-  ADMIN_EMAIL    = "admin@ilhacriativa.com.br"
+  ADMIN_EMAIL    = "admin@calendario-divulgacoes.example"
   ADMIN_PASSWORD = "SenhaSegura123!"
 
   setup do

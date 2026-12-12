@@ -1,7 +1,7 @@
 require "test_helper"
 
 class AdminWhatsappGroupsControllerTest < ActionDispatch::IntegrationTest
-  ADMIN_EMAIL    = "admin_wa_groups@ilhacriativa.com.br"
+  ADMIN_EMAIL    = "admin_wa_groups@calendario-divulgacoes.example"
   ADMIN_PASSWORD = ENV.fetch("ADMIN_PASSWORD", "SenhaSegura123!")
 
   setup do

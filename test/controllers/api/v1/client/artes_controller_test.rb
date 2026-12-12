@@ -8,7 +8,7 @@ class Api::V1::Client::ArtesControllerTest < ActionDispatch::IntegrationTest
     ENV["JWT_SECRET"] = SecureRandom.hex(32)
 
     # Admin necessário para callback Arte#broadcasts_revised_to_all (User.order(:id).first)
-    User.find_or_create_by!(email_address: "admin@ilhacriativa.com.br") do |u|
+    User.find_or_create_by!(email_address: "admin@calendario-divulgacoes.example") do |u|
       u.password              = "SenhaSegura123!"
       u.password_confirmation = "SenhaSegura123!"
     end

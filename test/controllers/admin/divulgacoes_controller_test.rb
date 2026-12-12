@@ -1,7 +1,7 @@
 require "test_helper"
 
 class Admin::DivulgacoesControllerTest < ActionDispatch::IntegrationTest
-  ADMIN_EMAIL    = "admin_divulgacoes@ilhacriativa.com.br"
+  ADMIN_EMAIL    = "admin_divulgacoes@calendario-divulgacoes.example"
   ADMIN_PASSWORD = ENV.fetch("ADMIN_PASSWORD", "SenhaSegura123!")
 
   setup do

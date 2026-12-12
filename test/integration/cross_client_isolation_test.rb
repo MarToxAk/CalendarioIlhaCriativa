@@ -22,7 +22,7 @@ require "test_helper"
 # (instância + grupo + arte aprovada + Divulgacao) de
 # test/jobs/whatsapp/send_to_group_job_test.rb.
 class CrossClientIsolationTest < ActionDispatch::IntegrationTest
-  ADMIN_EMAIL    = "admin_cross_client_isolation@ilhacriativa.com.br"
+  ADMIN_EMAIL    = "admin_cross_client_isolation@calendario-divulgacoes.example"
   ADMIN_PASSWORD = ENV.fetch("ADMIN_PASSWORD", "SenhaSegura123!")
   AI_API_KEY     = "ak_test_#{SecureRandom.hex(8)}"
 
@@ -168,7 +168,7 @@ class CrossClientIsolationTest < ActionDispatch::IntegrationTest
   # --- Test 4: isolamento sobrevive a instance_name compartilhado (fase 31) --
 
   test "isolamento cross-client sobrevive com um par de clientes-irmãos compartilhando instance_name (D-02, SEG-04)" do
-    shared_instance_name = "livia_client_sibling_pair_#{SecureRandom.hex(4)}"
+    shared_instance_name = "divulgacoes_client_sibling_pair_#{SecureRandom.hex(4)}"
     client_c = build_client_with_whatsapp!(
       name: "Cliente C (irmão de A)", password: "senhaC123", token: "SEGREDO-INSTANCIA-C",
       instance_name: shared_instance_name
