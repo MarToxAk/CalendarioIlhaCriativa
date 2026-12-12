@@ -239,6 +239,10 @@ class AdminWhatsappGroupsControllerTest < ActionDispatch::IntegrationTest
       assert_select "input[type=checkbox][name='selected_group_ids[]'][value=?][checked]:not([disabled])", escolhido.id.to_s
       assert_select "input[type=checkbox][name='selected_group_ids[]'][value=?]:not([checked]):not([disabled])", desmarcado.id.to_s
       assert_select "input[type=hidden][name='page_group_ids[]']", count: 2
+      # WR-04: o estado de quando a pagina foi renderizada: o sentinel vazio + so os escolhidos.
+      assert_select "input[type=hidden][name='originally_selected_ids[]']", count: 2
+      assert_select "input[type=hidden][name='originally_selected_ids[]'][value=?]", escolhido.id.to_s
+      assert_select "input[type=hidden][name='originally_selected_ids[]'][value=?]", desmarcado.id.to_s, count: 0
       assert_select "button", text: "Salvar seleção"
     end
   end
@@ -251,7 +255,8 @@ class AdminWhatsappGroupsControllerTest < ActionDispatch::IntegrationTest
     fora_da_pagina = instance.whatsapp_groups.create!(remote_jid: "f@g.us", subject: "F", active: true, selected: false, synced_at: Time.current)
 
     patch update_selection_admin_client_whatsapp_groups_path(@client),
-          params: { page_group_ids: [ a.id, b.id, c.id ], selected_group_ids: [ a.id, fora_da_pagina.id ] }
+          params: { page_group_ids: [ a.id, b.id, c.id ], selected_group_ids: [ a.id, fora_da_pagina.id ],
+                    originally_selected_ids: [ "", b.id, c.id ] }
 
     assert_redirected_to admin_client_whatsapp_groups_path(@client)
     assert_equal "Seleção de grupos salva. Só os grupos marcados aparecem para agendar divulgações.", flash[:notice]
@@ -265,10 +270,12 @@ class AdminWhatsappGroupsControllerTest < ActionDispatch::IntegrationTest
     connected_instance!.whatsapp_groups.create!(remote_jid: "p@g.us", subject: "P", active: true, synced_at: Time.current)
     group = @client.whatsapp_instance.whatsapp_groups.first
 
-    patch update_selection_admin_client_whatsapp_groups_path(@client), params: { page: "2", page_group_ids: [ group.id ] }
+    patch update_selection_admin_client_whatsapp_groups_path(@client),
+          params: { page: "2", page_group_ids: [ group.id ], originally_selected_ids: [ "", group.id ], selected_group_ids: [ group.id ] }
     assert_redirected_to admin_client_whatsapp_groups_path(@client, page: 2)
 
-    patch update_selection_admin_client_whatsapp_groups_path(@client), params: { page: "abc", page_group_ids: [ group.id ] }
+    patch update_selection_admin_client_whatsapp_groups_path(@client),
+          params: { page: "abc", page_group_ids: [ group.id ], originally_selected_ids: [ "", group.id ], selected_group_ids: [ group.id ] }
     assert_redirected_to admin_client_whatsapp_groups_path(@client)
   end
 
@@ -280,7 +287,7 @@ class AdminWhatsappGroupsControllerTest < ActionDispatch::IntegrationTest
                   .whatsapp_groups.create!(remote_jid: "alheio@g.us", subject: "Alheio", active: true, selected: true, synced_at: Time.current)
 
     patch update_selection_admin_client_whatsapp_groups_path(@client),
-          params: { page_group_ids: [ meu.id, alheio.id ], selected_group_ids: [] }
+          params: { page_group_ids: [ meu.id, alheio.id ], selected_group_ids: [], originally_selected_ids: [ "", meu.id, alheio.id ] }
 
     assert_redirected_to admin_client_whatsapp_groups_path(@client)
     assert_equal "Grupo não encontrado.", flash[:alert]
@@ -288,6 +295,88 @@ class AdminWhatsappGroupsControllerTest < ActionDispatch::IntegrationTest
     assert alheio.reload.selected
   ensure
     Rails.cache.delete("wa_groups_sync_#{outro && WhatsappInstance.evolution_name_for(outro)}")
+  end
+
+  # --- WR-04: o form grava so o que o admin mudou ---------------------------------------------
+
+  test "update_selection nao reabilita um grupo que a IA desmarcou depois de a pagina abrir (WR-04)" do
+    instance = connected_instance!
+    x = instance.whatsapp_groups.create!(remote_jid: "wx@g.us", subject: "X", active: true, selected: true, synced_at: Time.current)
+    y = instance.whatsapp_groups.create!(remote_jid: "wy@g.us", subject: "Y", active: true, selected: false, synced_at: Time.current)
+
+    # A pagina abriu com X escolhido e Y nao. Depois a IA desmarca X. O admin so marca Y e salva:
+    # o checkbox de X ainda vem marcado (estado velho), mas ele nao o tocou.
+    x.update_column(:selected, false)
+
+    patch update_selection_admin_client_whatsapp_groups_path(@client),
+          params: { page_group_ids: [ x.id, y.id ], selected_group_ids: [ x.id, y.id ], originally_selected_ids: [ "", x.id ] }
+
+    assert_redirected_to admin_client_whatsapp_groups_path(@client)
+    assert_equal "Seleção de grupos salva. Só os grupos marcados aparecem para agendar divulgações.", flash[:notice]
+    assert y.reload.selected, "a mudanca do admin (marcar Y) vale"
+    assert_not x.reload.selected, "X foi desmarcado pela IA e o admin nao o tocou: continua fora das divulgacoes"
+  end
+
+  test "update_selection respeita a decisao consciente do admin sobre um grupo que a IA ja mudou (WR-04)" do
+    instance = connected_instance!
+    x = instance.whatsapp_groups.create!(remote_jid: "wc@g.us", subject: "C", active: true, selected: true, synced_at: Time.current)
+
+    x.update_column(:selected, false) # a IA desmarcou depois de a pagina abrir
+    patch update_selection_admin_client_whatsapp_groups_path(@client),
+          params: { page_group_ids: [ x.id ], selected_group_ids: [], originally_selected_ids: [ "", x.id ] }
+
+    assert_not x.reload.selected, "o admin tambem desmarcou: o resultado e o mesmo"
+  end
+
+  test "update_selection sem nenhuma mudanca nao grava nada e avisa (WR-04)" do
+    instance = connected_instance!
+    a = instance.whatsapp_groups.create!(remote_jid: "n1@g.us", subject: "N1", active: true, selected: true, synced_at: Time.current)
+    b = instance.whatsapp_groups.create!(remote_jid: "n2@g.us", subject: "N2", active: true, selected: false, synced_at: Time.current)
+
+    patch update_selection_admin_client_whatsapp_groups_path(@client),
+          params: { page_group_ids: [ a.id, b.id ], selected_group_ids: [ a.id ], originally_selected_ids: [ "", a.id ] }
+
+    assert_redirected_to admin_client_whatsapp_groups_path(@client)
+    assert_equal "Nenhuma alteração para salvar.", flash[:notice]
+    assert a.reload.selected
+    assert_not b.reload.selected
+  end
+
+  test "update_selection sem originally_selected_ids recusa e nao grava nada (aba antiga ou POST manual)" do
+    instance = connected_instance!
+    a = instance.whatsapp_groups.create!(remote_jid: "o1@g.us", subject: "O1", active: true, selected: true, synced_at: Time.current)
+    b = instance.whatsapp_groups.create!(remote_jid: "o2@g.us", subject: "O2", active: true, selected: false, synced_at: Time.current)
+
+    patch update_selection_admin_client_whatsapp_groups_path(@client),
+          params: { page: "2", page_group_ids: [ a.id, b.id ], selected_group_ids: [ b.id ] }
+
+    assert_redirected_to admin_client_whatsapp_groups_path(@client, page: 2)
+    assert_equal "A página de grupos está desatualizada. Recarregue e salve de novo.", flash[:alert]
+    assert a.reload.selected
+    assert_not b.reload.selected
+  end
+
+  test "o form renderizado devolve o estado original: enviar sem mexer nao muda nada, mesmo apos a IA mudar um grupo (WR-04)" do
+    instance = connected_instance!
+    a = instance.whatsapp_groups.create!(remote_jid: "r1@g.us", subject: "R1", active: true, selected: true, synced_at: Time.current)
+    b = instance.whatsapp_groups.create!(remote_jid: "r2@g.us", subject: "R2", active: true, selected: false, synced_at: Time.current)
+
+    get admin_client_whatsapp_groups_path(@client)
+    form = Nokogiri::HTML(response.body).at_css("form[action='#{update_selection_admin_client_whatsapp_groups_path(@client)}']")
+    pares = form.css("input[type=hidden]").reject { |i| i["name"] == "_method" || i["name"] == "authenticity_token" }
+                .map { |i| [ i["name"], i["value"] ] }
+    pares += form.css("input[type=checkbox][checked]").map { |i| [ i["name"], i["value"] ] }
+
+    a.update_column(:selected, false) # a IA mexe depois de a pagina abrir
+    b.update_column(:selected, true)
+
+    # Corpo form-urlencoded cru, exatamente como o navegador envia os pares name=value.
+    patch update_selection_admin_client_whatsapp_groups_path(@client),
+          params: URI.encode_www_form(pares), headers: { "Content-Type" => "application/x-www-form-urlencoded" }
+
+    assert_equal "Nenhuma alteração para salvar.", flash[:notice]
+    assert_not a.reload.selected, "a mudanca da IA sobrevive a um save sem edicao"
+    assert b.reload.selected
   end
 
   test "update_selection sem instancia redireciona com alert" do
@@ -314,7 +403,8 @@ class AdminWhatsappGroupsControllerTest < ActionDispatch::IntegrationTest
     instance = connected_instance!
     inativo = instance.whatsapp_groups.create!(remote_jid: "i@g.us", subject: "I", active: false, selected: true, synced_at: Time.current)
 
-    patch update_selection_admin_client_whatsapp_groups_path(@client), params: { page_group_ids: [ inativo.id ], selected_group_ids: [] }
+    patch update_selection_admin_client_whatsapp_groups_path(@client),
+          params: { page_group_ids: [ inativo.id ], selected_group_ids: [], originally_selected_ids: [ "", inativo.id ] }
 
     assert_equal "Grupo não encontrado.", flash[:alert]
     assert inativo.reload.selected

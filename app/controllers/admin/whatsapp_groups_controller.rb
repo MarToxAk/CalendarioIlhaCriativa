@@ -37,21 +37,40 @@ class Admin::WhatsappGroupsController < Admin::BaseController
   end
 
   # Fase 34 (D-12): grava a escolha de divulgação dos grupos DA PÁGINA pelo mesmo serviço da API
-  # (Whatsapp::GroupSelection, escopado na instância do cliente da URL, tudo ou nada). Só os ids de
-  # page_group_ids contam: escolhidos = página ∩ marcados, desmarcados = página − marcados; um id
-  # marcado fora da página é ignorado. Id de outro cliente/inativo/inexistente -> nada é gravado.
+  # (Whatsapp::GroupSelection, escopado na instância do cliente da URL, tudo ou nada).
+  #
+  # WR-04 (34-REVIEW): só o que o admin MUDOU é gravado. O form manda o estado completo da página
+  # (page_group_ids[] + selected_group_ids[]) e também quem estava escolhido quando a página foi
+  # renderizada (originally_selected_ids[]); marcados agora = marcados - originais, desmarcados agora
+  # = originais - marcados. Assim um grupo que a IA desmarcou depois de a página abrir, e que o admin
+  # nem tocou, NÃO volta a ser elegível para envios reais só porque o checkbox velho ainda vinha
+  # marcado. Id fora da página é ignorado; id de outro cliente/inativo/inexistente -> nada é gravado.
   def update_selection
     if @instance.nil?
       return redirect_to admin_client_whatsapp_groups_path(@client), alert: "Este cliente ainda não tem um número pareado."
     end
 
-    permitted = params.permit(:page, page_group_ids: [], selected_group_ids: [])
+    permitted = params.permit(:page, page_group_ids: [], selected_group_ids: [], originally_selected_ids: [])
     page_ids  = numeric_ids(permitted[:page_group_ids])
     marked    = numeric_ids(permitted[:selected_group_ids])
     return redirect_to(admin_client_whatsapp_groups_path(@client), alert: "Nenhum grupo para salvar.") if page_ids.empty?
 
-    Whatsapp::GroupSelection.new(@instance).apply(selected_ids: page_ids & marked, unselected_ids: page_ids - marked)
     page = permitted[:page].to_s.match?(/\A\d+\z/) ? permitted[:page] : nil
+    # Sem o estado original não há como saber o que o admin mudou (aba aberta antes desta versão, ou
+    # POST montado à mão): recusa em vez de adivinhar e regravar a página inteira.
+    unless params.key?(:originally_selected_ids)
+      return redirect_to admin_client_whatsapp_groups_path(@client, page: page),
+                         alert: "A página de grupos está desatualizada. Recarregue e salve de novo."
+    end
+
+    originally  = numeric_ids(permitted[:originally_selected_ids])
+    changed_on  = (marked - originally) & page_ids
+    changed_off = (originally - marked) & page_ids
+    if changed_on.empty? && changed_off.empty?
+      return redirect_to admin_client_whatsapp_groups_path(@client, page: page), notice: "Nenhuma alteração para salvar."
+    end
+
+    Whatsapp::GroupSelection.new(@instance).apply(selected_ids: changed_on, unselected_ids: changed_off)
     redirect_to admin_client_whatsapp_groups_path(@client, page: page),
                 notice: "Seleção de grupos salva. Só os grupos marcados aparecem para agendar divulgações."
   rescue ActiveRecord::RecordNotFound

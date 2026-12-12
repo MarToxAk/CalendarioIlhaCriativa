@@ -1,7 +1,8 @@
 <%# Partial _selection_form.html.erb — escolha de grupos para divulgação (fase 34, D-12) %>
 <%# Locals: client (obrigatório), groups (grupos ativos DA PÁGINA, já paginados), pagy (opcional). %>
 <%# Sem ivars, como o _picker. Cada linha reusa _group_row com field_name "selected_group_ids[]"; os ids %>
-<%# da página vão em page_group_ids[] para o controller saber o que foi desmarcado. Sem checkbox de %>
+<%# da página vão em page_group_ids[] e os escolhidos na renderização em originally_selected_ids[] (WR-04): %>
+<%# o controller grava só o que mudou. Sem checkbox de %>
 <%# "selecionar todos": a contagem de checkboxes por página (25/5) é contrato testado na index. %>
 <% groups = groups.to_a %>
 <% selected_ids = groups.select(&:selected?).map(&:id) %>
@@ -18,8 +19,12 @@
 
     <fieldset>
       <legend class="sr-only">Grupos escolhidos para divulgações</legend>
+      <%# WR-04: estado de quando a página foi renderizada; o controller grava só a diferença para os %>
+      <%# checkboxes. O valor vazio garante a chave mesmo quando nenhum grupo estava escolhido. %>
+      <%= hidden_field_tag "originally_selected_ids[]", "", id: nil %>
       <% groups.each do |g| %>
         <%= hidden_field_tag "page_group_ids[]", g.id, id: nil %>
+        <%= hidden_field_tag "originally_selected_ids[]", g.id, id: nil if g.selected? %>
         <%= render "admin/whatsapp_groups/group_row", group: g, field_name: "selected_group_ids[]", selected_ids: selected_ids %>
       <% end %>
     </fieldset>
