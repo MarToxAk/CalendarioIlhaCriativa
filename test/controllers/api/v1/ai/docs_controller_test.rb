@@ -41,9 +41,20 @@ class Api::V1::Ai::DocsControllerTest < ActionDispatch::IntegrationTest
       [ verb, route ]
     end
 
-    assert_operator ai_routes.size, :>=, 8
+    assert_operator ai_routes.size, :>=, 17
     ai_routes.each do |verb, route|
       assert_includes doc, "#{verb} #{route}", "docs/api-ia.md nao documenta #{verb} #{route}"
+    end
+  end
+
+  test "a documentacao descreve os contratos da fase 34" do
+    doc = Api::V1::Ai::DocsController::DOC_PATH.read
+
+    [
+      "returned_to_pending", '"source": "ai"', "selected_ids", "unselected_ids",
+      "sync_in_progress", "meta.sync", "Reagendar", "PUT /artes/:id"
+    ].each do |term|
+      assert_includes doc, term, "docs/api-ia.md nao descreve #{term}"
     end
   end
 end
