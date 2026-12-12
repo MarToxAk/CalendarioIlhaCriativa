@@ -24,7 +24,7 @@
 - [ ] **Phase 29: Motor de Envio** - Disparo agendado grupo a grupo com intervalo aleatório, idempotência à prova de retry/deploy, revalidação de aprovação e conexão, e cancelamento respeitado
 - [ ] **Phase 30: Acompanhamento ao Vivo + Hardening** - Progresso do disparo ao vivo, reenvio manual por grupo, histórico por cliente, testes negativos cross-client e retenção de jobs falhados
 - [ ] **Phase 33: Upload de arquivo pela API de IA** - A IA envia o arquivo da arte (multipart) pela API para a arte entrar em aprovação já divulgável
-- [ ] **Phase 34: Edição completa pela API de IA**
+- [x] **Phase 34: Edição completa pela API de IA** (implementada; verificação humana adiada)
 
 <details>
 <summary>✅ v1.0 MVP (Fases 1–6 + 2.1 + 3.1) — SHIPPED 2026-05-27</summary>

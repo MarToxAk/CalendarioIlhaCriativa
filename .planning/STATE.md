@@ -9,7 +9,7 @@ status: verifying
 stopped_at: Completed 34-04-PLAN.md
 last_updated: "2026-12-12T16:52:52.920Z"
 last_activity: 2026-12-12
-last_activity_desc: Phase 34 execution complete (4/4 plans) — ready for verification
+last_activity_desc: Phase 34 execution complete (4/4 plans) — verification human_needed (deferida)
 state_head: 17165ae9f56f17f83807fad9fcf268e8991736de
 progress:
   total_phases: 10
@@ -47,11 +47,11 @@ Phase: 34 (Edição completa pela API de IA) — EXECUTED
 Current Plan: 4
 Total Plans in Phase: 4
 
-Status: Phase complete — ready for verification
+Status: Phase complete — verification human_needed (deferida)
   para o CI; testes não executados localmente)
   Fases 25/26/29/30/31 do milestone v1.7 seguem com verification_deferred_human (ver "Deferred
   Verification" acima) — não bloqueiam a execução da fase 32.
-Last activity: 2026-12-12 — Phase 34 execution complete (plans 34-01..34-04; gate local verde: 739 runs, 0 failures; CI é a autoridade)
+Last activity: 2026-12-12 — Phase 34 implementada, review corrigido, verificação human_needed deferida; execution complete (plans 34-01..34-04; gate local verde: 739 runs, 0 failures; CI é a autoridade)
   "Desvincular WhatsApp" (ação #unlink desvincula localmente sem tocar Evolution; linha
   :unpaired = "sem instância"; re-provisão idempotente)
 
