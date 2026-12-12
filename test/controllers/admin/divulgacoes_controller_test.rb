@@ -154,6 +154,34 @@ class Admin::DivulgacoesControllerTest < ActionDispatch::IntegrationTest
     assert_match "não está liberado para divulgação", flash[:alert]
   end
 
+  test "WR-01: edicao concorrente que devolve a arte a pending entre a busca e o save -- 422, zero linhas, zero jobs" do
+    # Logo depois da busca da arte (approved) e antes do lock, outro processo (o PATCH da API de IA)
+    # troca a legenda e grava pending. O lock! recarrega a arte, a validacao a ve pending e recusa.
+    editou = false
+    assinatura = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+      next if editou || payload[:sql] !~ /FROM "artes" WHERE "artes"."client_id" = .* "artes"."id" = /
+      editou = true
+      Arte.where(id: @arte.id).update_all(status: Arte.statuses.fetch("pending"), caption: "Legenda nova nao aprovada")
+    end
+
+    begin
+      assert_no_difference [ "Divulgacao.count", "DivulgacaoGrupo.count" ] do
+        assert_no_enqueued_jobs do
+          post admin_client_divulgacoes_path(@client), params: {
+            divulgacao: { arte_id: @arte.id, whatsapp_group_ids: [ @g1.id ], scheduled_for: future_param }
+          }
+        end
+      end
+    ensure
+      ActiveSupport::Notifications.unsubscribe(assinatura)
+    end
+
+    assert editou, "o hook de corrida nao disparou: a consulta da arte mudou de forma"
+    assert_response :unprocessable_entity
+    # A arte recarregada esta pending: o form recarregado nao tem mais nenhuma arte aprovada.
+    assert response.body.include?("Nenhuma arte aprovada"), "esperado o estado vazio de artes aprovadas"
+  end
+
   test "GET new lista só grupos ativos e escolhidos" do
     @instance.whatsapp_groups.create!(remote_jid: "fora@g.us", subject: "Grupo Fora", active: true, selected: false, synced_at: Time.current)
 

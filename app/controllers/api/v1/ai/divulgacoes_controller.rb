@@ -121,18 +121,28 @@ class Api::V1::Ai::DivulgacoesController < Api::V1::Ai::BaseController
     gids   = raw_ids.map(&:to_i).uniq
     groups = scoped_eligible_groups(client).find(gids)
 
-    # D-07: a string vai direto ao atributo; o cast do Rails normaliza offset/Z.
-    divulgacao = client.divulgacoes.new(arte: arte, scheduled_for: attrs[:scheduled_for])
-    groups.each do |g|
-      divulgacao.divulgacao_grupos.build(
-        whatsapp_group: g,
-        group_name:     g.display_name,
-        remote_jid:     g.remote_jid
-      )
-    end
+    # WR-01 (34-REVIEW): trava a linha da arte (FOR UPDATE) e a recarrega ANTES de validar e gravar,
+    # o mesmo lock que o PATCH /artes/:id usa. Sem isso, um PATCH que chegasse entre a validacao
+    # "arte aprovada" e o INSERT trocaria a legenda, devolveria a arte para pending e esta divulgacao
+    # nasceria agendada sobre uma arte nao aprovada, com 201. Agora uma das duas portas espera a outra:
+    # o PATCH ve a divulgacao (422) ou esta validacao ve a arte pending (422).
+    divulgacao = nil
+    Arte.transaction do
+      arte.lock!
 
-    # D-08: as validacoes existentes do model viram RecordInvalid -> 422.
-    divulgacao.save!
+      # D-07: a string vai direto ao atributo; o cast do Rails normaliza offset/Z.
+      divulgacao = client.divulgacoes.new(arte: arte, scheduled_for: attrs[:scheduled_for])
+      groups.each do |g|
+        divulgacao.divulgacao_grupos.build(
+          whatsapp_group: g,
+          group_name:     g.display_name,
+          remote_jid:     g.remote_jid
+        )
+      end
+
+      # D-08: as validacoes existentes do model viram RecordInvalid -> 422 (e desfazem a transacao).
+      divulgacao.save!
+    end
 
     # Mesmo job do admin, SO depois de persistir (ENVIO-01). A fila de producao
     # (Solid Queue) usa outro banco, entao uma transacao nao daria atomicidade:

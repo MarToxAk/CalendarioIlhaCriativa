@@ -104,19 +104,28 @@ class Admin::DivulgacoesController < Admin::BaseController
     gids   = Array(divulgacao_params[:whatsapp_group_ids]).map(&:to_i).uniq.reject(&:zero?)
     groups = scoped_eligible_groups.find(gids)
 
-    @divulgacao = @client.divulgacoes.new(
-      arte:          arte,
-      scheduled_for: divulgacao_params[:scheduled_for]
-    )
-    groups.each do |g|
-      @divulgacao.divulgacao_grupos.build(
-        whatsapp_group: g,
-        group_name:     g.display_name,
-        remote_jid:     g.remote_jid
+    # WR-01 (34-REVIEW): mesma serializacao da API de IA. Trava a arte (FOR UPDATE, o lock do PATCH
+    # /api/v1/ai/artes/:id) e a recarrega antes de validar "arte aprovada" e gravar, para uma edicao
+    # concorrente nao deixar uma divulgacao agendada sobre uma arte que voltou para pending.
+    saved = Arte.transaction do
+      arte.lock!
+
+      @divulgacao = @client.divulgacoes.new(
+        arte:          arte,
+        scheduled_for: divulgacao_params[:scheduled_for]
       )
+      groups.each do |g|
+        @divulgacao.divulgacao_grupos.build(
+          whatsapp_group: g,
+          group_name:     g.display_name,
+          remote_jid:     g.remote_jid
+        )
+      end
+
+      @divulgacao.save
     end
 
-    if @divulgacao.save
+    if saved
       # ENVIO-01: agenda pelo horario exato via wait_until:, nunca por scan periodico (fase 29-01)
       Divulgacoes::DispatchJob.set(wait_until: @divulgacao.scheduled_for).perform_later(@divulgacao)
       redirect_to admin_client_divulgacao_path(@client, @divulgacao),
