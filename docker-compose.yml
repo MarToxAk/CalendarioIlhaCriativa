@@ -28,6 +28,9 @@
 #   Opcionais:
 #     WEB_PORT                             (default 5881 — porta do host que o nginx-proxy-manager encaminha)
 #     AWS_REGION                                    (default us-east-1)
+#     POSTGRES_DB                          (default = nome legado — ver README, Rebranding)
+#     POSTGRES_USER                        (default = nome legado — ver README, Rebranding)
+#     S3_BUCKET                            (default = nome legado — ver README, Rebranding)
 #     APP_HOST                             (host(s) público(s) aceito(s) pelo Rails, separados por vírgula;
 #                                           default = host do CORS_ORIGINS)
 #
@@ -36,14 +39,16 @@
 # `restart: unless-stopped` faz o Portainer re-subir — corrija a env e faça
 # "Update the stack" / "Re-pull and redeploy".
 # ============================================================================
+# NAO renomear: o nome do projeto prefixa os volumes (postgres_data, storage). Trocar cria
+# volumes novos e vazios, e o app sobe sem o banco/arquivos de producao. Migracao: README, Rebranding.
 name: calendario-livia
 
 services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: calendario_livia_production
-      POSTGRES_USER: calendario_livia
+      POSTGRES_DB: ${POSTGRES_DB:-calendario_livia_production}
+      POSTGRES_USER: ${POSTGRES_USER:-calendario_livia}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       # IN-05 — mesmo wall-clock de web/jobs: com config.active_record.default_timezone = :local,
       # defaults SQL (CURRENT_TIMESTAMP / now()) tem que bater com o relogio do app. NAO e migrar
@@ -52,7 +57,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U calendario_livia"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-calendario_livia}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -73,9 +78,10 @@ services:
       RAILS_ENV: production
       RAILS_MASTER_KEY: ${RAILS_MASTER_KEY}
       POSTGRES_HOST: db
-      POSTGRES_USER: calendario_livia
+      POSTGRES_DB: ${POSTGRES_DB:-calendario_livia_production}
+      POSTGRES_USER: ${POSTGRES_USER:-calendario_livia}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      CALENDARIO_LIVIA_DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+      CALENDARIO_DIVULGACOES_DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
       RAILS_LOG_TO_STDOUT: "true"
       WEB_CONCURRENCY: 2
       # CR-02 — config/application.rb faz ENV.fetch("CORS_ORIGINS") sem default em producao;
@@ -96,6 +102,7 @@ services:
       EVOLUTION_WEBHOOK_BASE_URL: ${EVOLUTION_WEBHOOK_BASE_URL}
       # --- Object storage (MinIO / S3-compativel) — INFRA-01 ---
       S3_ENDPOINT: ${S3_ENDPOINT}
+      S3_BUCKET: ${S3_BUCKET:-}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
       AWS_REGION: ${AWS_REGION}
@@ -135,9 +142,10 @@ services:
       RAILS_ENV: production
       RAILS_MASTER_KEY: ${RAILS_MASTER_KEY}
       POSTGRES_HOST: db
-      POSTGRES_USER: calendario_livia
+      POSTGRES_DB: ${POSTGRES_DB:-calendario_livia_production}
+      POSTGRES_USER: ${POSTGRES_USER:-calendario_livia}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      CALENDARIO_LIVIA_DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+      CALENDARIO_DIVULGACOES_DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
       RAILS_LOG_TO_STDOUT: "true"
       # CR-02 — mesma exigencia do web: CORS_ORIGINS sem default em producao (KeyError -> crash-loop).
       CORS_ORIGINS: ${CORS_ORIGINS}
@@ -154,6 +162,7 @@ services:
       EVOLUTION_WEBHOOK_BASE_URL: ${EVOLUTION_WEBHOOK_BASE_URL}
       # --- Object storage (MinIO / S3-compativel) — INFRA-01 ---
       S3_ENDPOINT: ${S3_ENDPOINT}
+      S3_BUCKET: ${S3_BUCKET:-}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
       AWS_REGION: ${AWS_REGION}

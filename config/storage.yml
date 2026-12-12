@@ -22,7 +22,9 @@ amazon:
   access_key_id: <%= ENV.fetch("AWS_ACCESS_KEY_ID", nil) %>
   secret_access_key: <%= ENV.fetch("AWS_SECRET_ACCESS_KEY", nil) %>
   region: <%= ENV.fetch("AWS_REGION", "us-east-1") %>
-  bucket: <%= "calendario-livia-#{Rails.env}" %>
+  # Default = bucket LEGADO, onde estao os blobs ja enviados; trocar sem copiar os objetos
+  # quebra todas as imagens existentes (migracao: README, secao Rebranding).
+  bucket: <%= ENV["S3_BUCKET"].presence || "calendario-livia-#{Rails.env}" %>
   force_path_style: true
 
 # Remember not to checkin your GCS keyfile to a repository
