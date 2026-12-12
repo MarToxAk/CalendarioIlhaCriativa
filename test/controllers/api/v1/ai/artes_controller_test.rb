@@ -851,6 +851,80 @@ class Api::V1::Ai::ArtesControllerTest < ActionDispatch::IntegrationTest
     assert_equal 200, response.status
   end
 
+  # ---------------------------------------------------------------------------
+  # POST /api/v1/ai/artes/:id/mark_revised e filtro status — fase 34 (D-06, D-07)
+  # ---------------------------------------------------------------------------
+
+  test "POST mark_revised em arte change_requested marca como revised (D-06)" do
+    arte = create_arte!(status: :change_requested)
+
+    post "/api/v1/ai/artes/#{arte.id}/mark_revised", headers: @auth_headers
+
+    assert_equal 200, response.status
+    assert_equal "revised", response.parsed_body.dig("data", "status")
+    assert_equal [], response.parsed_body["errors"]
+    assert arte.reload.revised?
+  end
+
+  test "POST mark_revised em arte fora de change_requested retorna 422 com field status" do
+    %i[pending approved revised].each do |status|
+      arte = create_arte!(status: status)
+
+      post "/api/v1/ai/artes/#{arte.id}/mark_revised", headers: @auth_headers
+
+      assert_equal 422, response.status, "status #{status}"
+      error = response.parsed_body.dig("errors", 0)
+      assert_equal "validation_error", error["code"]
+      assert_equal "status", error["field"]
+      assert_equal status.to_s, arte.reload.status
+    end
+  end
+
+  test "POST mark_revised em arte inexistente retorna 404 e sem chave retorna 401" do
+    post "/api/v1/ai/artes/0/mark_revised", headers: @auth_headers
+    assert_equal 404, response.status
+
+    arte = create_arte!(status: :change_requested)
+    post "/api/v1/ai/artes/#{arte.id}/mark_revised", headers: { "Content-Type" => "application/json" }
+    assert_equal 401, response.status
+    assert arte.reload.change_requested?
+  end
+
+  test "GET com status=pending lista só as pending no período (D-07)" do
+    create_arte!(status: :approved, title: "Aprovada")
+    pendente = create_arte!(status: :pending, title: "Pendente")
+    create_arte!(status: :change_requested, title: "Com pedido")
+    hoje = Date.current.to_s
+
+    get "/api/v1/ai/artes?status=pending&from=#{hoje}&to=#{hoje}&client_id=#{@client.id}", headers: @auth_headers
+
+    assert_equal 200, response.status
+    assert_equal [ pendente.id ], response.parsed_body["data"].map { |a| a["id"] }
+  end
+
+  test "GET sem status continua listando só approved" do
+    aprovada = create_arte!(status: :approved)
+    create_arte!(status: :pending)
+    hoje = Date.current.to_s
+
+    get "/api/v1/ai/artes?from=#{hoje}&to=#{hoje}&client_id=#{@client.id}", headers: @auth_headers
+
+    assert_equal 200, response.status
+    assert_equal [ aprovada.id ], response.parsed_body["data"].map { |a| a["id"] }
+  end
+
+  test "GET com status inválido retorna 400" do
+    hoje = Date.current.to_s
+
+    [ "status=zumbi", "status[]=pending", "status[a]=pending" ].each do |query|
+      get "/api/v1/ai/artes?from=#{hoje}&to=#{hoje}&#{query}", headers: @auth_headers
+
+      assert_equal 400, response.status, query
+      assert_equal "bad_request", response.parsed_body.dig("errors", 0, "code")
+      assert_includes response.parsed_body.dig("errors", 0, "detail"), "pending, approved, change_requested, revised"
+    end
+  end
+
   private
 
   # Arte só com external_url (sem anexo) para o cliente do setup.

@@ -2,6 +2,9 @@ class ApprovalResponse < ApplicationRecord
   belongs_to :arte
 
   enum :decision, { approved: 0, change_requested: 1 }
+  # D-08 (fase 34): origem da resposta. client = portal do cliente (default; todo o histórico
+  # anterior fica assim), ai = API de IA.
+  enum :source, { client: 0, ai: 1 }, prefix: :source
 
   validates :decision, presence: true
   validate  :arte_must_be_pending, on: :create

@@ -28,6 +28,9 @@
 # - Arte em divulgação agendada, em andamento ou concluída não é editável: 422 validation_error
 #   com field base; cancelar a divulgação agendada libera a edição (D-03).
 # - Falha de storage no PATCH é 503 storage_unavailable e a arte fica exatamente como estava.
+# - POST /artes/:id/mark_revised espelha o admin: change_requested -> revised; qualquer outro
+#   status é 422 com field status (D-06).
+# - GET /artes aceita status opcional (default approved) para a IA achar artes pending (D-07).
 
 class Api::V1::Ai::ArtesController < Api::V1::Ai::BaseController
   # Falhas do envio dos bytes ao storage (Disk, S3/MinIO). Resolvidas por nome na hora do
@@ -41,12 +44,23 @@ class Api::V1::Ai::ArtesController < Api::V1::Ai::BaseController
     Seahorse::Client::NetworkingError
   ].freeze
 
-  # Exceções internas do PATCH. Sobem de dentro do with_lock (rollback) e viram resposta aqui.
+  # Exceções internas (PATCH, mark_revised e filtro de status). Sobem de dentro do with_lock
+  # (rollback) e viram resposta aqui.
   class EditBlocked < StandardError; end
   class MediaStorageUnavailable < StandardError; end
+  class NotRevisable < StandardError; end
+  class InvalidFilter < StandardError; end
+
+  rescue_from InvalidFilter do |e|
+    render_error(code: "bad_request", detail: e.message, status: :bad_request)
+  end
 
   rescue_from EditBlocked do |e|
     render_error(code: "validation_error", detail: e.message, field: "base", status: :unprocessable_entity)
+  end
+
+  rescue_from NotRevisable do |e|
+    render_error(code: "validation_error", detail: e.message, field: "status", status: :unprocessable_entity)
   end
 
   rescue_from MediaStorageUnavailable do
@@ -60,11 +74,15 @@ class Api::V1::Ai::ArtesController < Api::V1::Ai::BaseController
   EDIT_BLOCKED_DETAIL = "Esta arte está em uma divulgação agendada, em andamento ou concluída e não pode ser " \
                         "editada. Cancele a divulgação agendada antes de editar, ou crie uma nova arte."
 
+  NOT_REVISABLE_DETAIL = "Só é possível marcar como revisada uma arte com pedido de alteração " \
+                         "(status change_requested)."
+
   def index
     # D-01/D-02: from e to são obrigatórios — 400 se ausentes
     raise ActionController::ParameterMissing.new("from e to são obrigatórios") unless params[:from].present? && params[:to].present?
 
-    scope = Arte.approved.order(scheduled_on: :asc)
+    # D-07: status opcional; ausente mantém só as aprovadas (comportamento anterior).
+    scope = Arte.where(status: status_filter).order(scheduled_on: :asc)
 
     # D-03: filtro opcional por client_id
     scope = scope.where(client_id: params[:client_id]) if params[:client_id].present?
@@ -178,7 +196,30 @@ class Api::V1::Ai::ArtesController < Api::V1::Ai::BaseController
     )
   end
 
+  # D-06: change_requested -> revised, como no admin (o broadcast de revisada é do model).
+  def mark_revised
+    arte = Arte.find(params[:id])
+    arte.with_lock do
+      raise NotRevisable, NOT_REVISABLE_DETAIL unless arte.change_requested?
+
+      arte.revised!
+    end
+
+    render_envelope(data: Api::V1::Ai::ArteSerializer.serialize(arte))
+  end
+
   private
+
+  # Ausente = approved. Valor que não é chave do enum (inclusive Array/Hash) é 400, para não
+  # virar "status IS NULL" e devolver uma lista vazia que esconderia o erro do agente.
+  def status_filter
+    return "approved" if params[:status].blank?
+
+    value = params[:status]
+    return value if value.is_a?(String) && Arte.statuses.key?(value)
+
+    raise InvalidFilter, "Status inválido. Use: #{Arte.statuses.keys.join(', ')}."
+  end
 
   # Campos editáveis pelo PATCH: os do POST menos client_id; status nunca (T-34-01).
   def edit_params

@@ -74,7 +74,10 @@ Rails.application.routes.draw do
       namespace :ai do
         # Documentacao para agentes de IA (docs/api-ia.md); exige a mesma ak_ key.
         get :docs, to: "docs#show"
-        resources :artes, only: [ :index, :show, :create, :update ]
+        resources :artes, only: [ :index, :show, :create, :update ] do
+          post :mark_revised, on: :member
+          resources :approval_responses, only: [ :index, :create ]
+        end
         resources :divulgacoes, only: [ :index, :show, :create ] do
           post :cancel, on: :member
         end

@@ -13,7 +13,9 @@ Este texto também é servido por `GET /api/v1/ai/docs` (exige a mesma chave).
 3. **Nunca invente ids.** Use sempre ids devolvidos pela API (`client_id`, `arte_id`, ids de grupo).
 4. **Um cliente por vez.** Arte e grupos são resolvidos pelo cliente informado. Um id de outro cliente
    responde 404, sem revelar de quem é.
-5. **Não há edição nem exclusão.** Só dá para criar, consultar e cancelar.
+5. **A arte pode ser editada e aprovada pela API; não existe exclusão.** Editar legenda ou mídia volta a arte para
+   aprovação (seção 5.2). Uma arte em divulgação agendada, em andamento ou concluída não pode ser editada.
+   Divulgações só podem ser criadas, consultadas e canceladas.
 
 ## 2. Autenticação
 
@@ -48,7 +50,7 @@ Em erro, `data` é `null` e `errors` traz objetos `{ "code", "detail", "field" }
 | 422 | `validation_error` | Regra de negócio falhou (ver `detail` e `field`) |
 | 429 | `too_many_requests` | Limite de 60 pedidos por minuto por chave. Aguarde e tente de novo |
 | 503 | `enqueue_failed` | O disparo não pôde ser enfileirado; a divulgação foi cancelada |
-| 503 | `storage_unavailable` | O arquivo da arte não pôde ser gravado. Em geral nada foi criado e é seguro tentar de novo; se o `detail` disser que a arte pode ter ficado criada, não repita às cegas: avise o humano |
+| 503 | `storage_unavailable` | O arquivo da arte não pôde ser gravado. No `PATCH`, nada foi alterado. No `POST`, em geral nada foi criado e é seguro tentar de novo; se o `detail` disser que a arte pode ter ficado criada, não repita às cegas: avise o humano |
 
 **Paginação:** `?page=1&per_page=25` (padrão 25, máximo 100). A resposta traz em `meta.pagination`:
 `page`, `per_page`, `total_count`, `total_pages`. `page` inválido (`abc`, `0`, `-1`) é 400.
@@ -59,9 +61,11 @@ Em erro, `data` é `null` e `errors` traz objetos `{ "code", "detail", "field" }
 ## 4. Fluxo recomendado para divulgar uma arte
 
 Se a arte ainda não existe, crie-a com `POST /artes` enviando o arquivo (seção 5.2). Ela nasce `pending` e o
-cliente precisa aprová-la pelo link antes de aparecer no passo 1; não há atalho de aprovação para a IA.
+cliente precisa aprová-la antes de aparecer no passo 1. A IA também consegue registrar a aprovação
+(`POST /artes/:arte_id/approval_responses`, seção 5.2), mas **confirme com o humano antes de aprovar ou pedir
+alteração em nome do cliente**: a resposta fica registrada com `source: "ai"` e vale como decisão do cliente.
 
-1. `GET /artes?from=...&to=...&client_id=...` — encontre a arte aprovada (só aprovadas aparecem).
+1. `GET /artes?from=...&to=...&client_id=...` — encontre a arte aprovada (sem o parâmetro `status`, só aprovadas aparecem).
 2. `GET /clients/:id/whatsapp_groups` — descubra os ids dos grupos do cliente.
 3. **Confirme com o humano**: qual arte, quais grupos, que dia e hora.
 4. `POST /divulgacoes` — agende.
@@ -163,15 +167,17 @@ e as mensagens seguem (ou já foram) enviadas.
 
 ### 5.2 Artes
 
-#### `GET /artes` — listar artes aprovadas
+#### `GET /artes` — listar artes
 
 | Parâmetro | Obrigatório | Descrição |
 |---|---|---|
 | `from`, `to` | **sim** | Intervalo de `scheduled_on`, `YYYY-MM-DD`. Falta de qualquer um: 400. `from` depois de `to`: 400 |
 | `client_id` | não | Filtra por cliente |
+| `status` | não | `pending`, `approved`, `change_requested` ou `revised`. Padrão: `approved`. Outro valor: 400 |
 | `page`, `per_page` | não | Paginação |
 
-Só devolve artes com status `approved`, em ordem crescente de `scheduled_on`. Cada item:
+Sem `status`, só devolve artes `approved`; use `status=pending` para achar as artes que aguardam aprovação. Ordem
+crescente de `scheduled_on`. Cada item:
 
 ```json
 {
@@ -210,8 +216,61 @@ respostas de aprovação.
 histórico de respostas de aprovação é mantido. A resposta traz `meta.returned_to_pending` (`true` ou `false`):
 quando `true`, a arte precisa ser aprovada de novo. Mudar só `title`, datas ou `platform` não altera o status.
 
-**Erros:** 400 `bad_request` sem nenhum campo para alterar, ou com `platform`/`media_type` fora da lista; 404 para id
-inexistente; 422 `validation_error` quando uma regra da arte falha.
+**Trocar a mídia:** envie o arquivo novo em `multipart/form-data`, no campo `media_file` (mesmas regras do
+`POST /artes`: tipos, menos de 50 MB, identificação pelo conteúdo). O arquivo antigo é removido do storage depois
+da gravação. Trocar link por arquivo, arquivo por arquivo ou arquivo por `external_url` segue a regra *arquivo OU
+link*: arquivo e `external_url` juntos no mesmo PATCH são 422 *Use arquivo OU link externo, não ambos*. Trocar o
+arquivo também faz a arte voltar para `pending`.
+
+```bash
+curl -X PATCH "$BASE/api/v1/ai/artes/112" \
+  -H "Authorization: Bearer ak_..." -F caption="Nova legenda" -F media_file=@arte-nova.jpg
+```
+
+**Arte em divulgação:** com divulgação `agendada`, `em_andamento` ou `concluida`, o PATCH é 422 `validation_error`
+com `field: "base"` e nada muda. Cancelando a divulgação agendada (`POST /divulgacoes/:id/cancel`) a edição é liberada.
+Depois de editar uma arte já usada, crie uma nova divulgação quando ela for aprovada de novo.
+
+**Erros:** 400 `bad_request` sem nenhum campo para alterar, com `platform`/`media_type` fora da lista ou com
+`media_file` que não é um arquivo; 404 para id inexistente; 422 `validation_error` quando uma regra da arte falha
+(tipo ou tamanho inválido têm `field: "media_file"`); 503 `storage_unavailable` quando o arquivo novo não pôde ser
+gravado: nesse caso **nada foi alterado** (legenda, status e arquivo antigo seguem como estavam) e é seguro tentar de novo.
+
+#### `POST /artes/:id/mark_revised` — marcar como revisada
+
+Sem corpo. Só vale para arte `change_requested` (o cliente pediu alteração): ela passa para `revised`, como no painel.
+Em qualquer outro status: 422 `validation_error` com `field: "status"`. Id inexistente: 404. Resposta 200 com a arte.
+Depois de `revised`, a arte pode receber uma nova resposta de aprovação.
+
+#### `GET /artes/:arte_id/approval_responses` — histórico de aprovação
+
+Lista as respostas da arte, da mais recente para a mais antiga, em `data`; `meta.arte_status` traz o status atual.
+Cada item:
+
+```json
+{ "id": 9, "arte_id": 112, "decision": "approved", "comment": null, "source": "ai",
+  "responded_at": "2026-11-07T10:02:11.000-03:00", "created_at": "2026-11-07T10:02:11.000-03:00",
+  "arte_status": "approved" }
+```
+
+`source`: `client` (decisão do cliente pelo portal, inclusive todo o histórico anterior) ou `ai` (registrada por esta API).
+Arte inexistente: 404.
+
+#### `POST /artes/:arte_id/approval_responses` — aprovar ou pedir alteração
+
+Corpo JSON:
+
+| Campo | Regra |
+|---|---|
+| `decision` | **Obrigatório.** `approved` ou `change_requested`. Ausente ou outro valor: 400 |
+| `comment` | Opcional. Motivo do pedido de alteração |
+
+A arte precisa estar `pending` ou `revised`; em qualquer outro status a resposta é 422 `validation_error` com
+`field: "arte"` e nada é gravado. Resposta 201 com o item acima (`source: "ai"` e `arte_status` já atualizado:
+`approved` ou `change_requested`). A resposta dispara os mesmos avisos do painel de administração.
+
+**Reaprovar uma arte:** `PATCH /artes/:id` com a nova legenda (a arte volta para `pending`), depois
+`POST /artes/:arte_id/approval_responses` com `decision: "approved"`. O histórico mantém as duas respostas.
 
 #### `POST /artes` — criar uma arte
 
