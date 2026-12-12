@@ -120,7 +120,11 @@ class Api::V1::Ai::ClientsController < Api::V1::Ai::BaseController
       unselected_ids: selected ? [] : [ group_id ]
     )
 
-    render_envelope(data: Api::V1::Ai::WhatsappGroupSerializer.serialize(groups.first))
+    # WR-03: nunca serializar nil (NoMethodError -> 500); sem o grupo e 404 generico.
+    group = groups.first
+    raise ActiveRecord::RecordNotFound if group.nil?
+
+    render_envelope(data: Api::V1::Ai::WhatsappGroupSerializer.serialize(group))
   end
 
   # Fase 34 (D-11): marca/desmarca VARIOS grupos de uma vez, tudo ou nada. Corpo:

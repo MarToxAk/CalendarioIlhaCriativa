@@ -359,6 +359,29 @@ class Api::V1::Ai::ClientsControllerTest < ActionDispatch::IntegrationTest
     assert inativo.reload.selected
   end
 
+  test "PATCH /whatsapp_groups/:group_id de grupo desativado pelo sync no meio da chamada retorna 404 e nao 500 (WR-03)" do
+    group = build_instance_with_groups!(@client, [ { remote_jid: "p-race@g.us", subject: "Race", selected: false } ])
+            .whatsapp_groups.first
+    # O sync (outra conexao) desativa o grupo logo depois da consulta que o trava e confere.
+    desativou = false
+    assinatura = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+      next if desativou || !payload[:sql].include?("FOR UPDATE")
+      desativou = true
+      WhatsappGroup.where(id: group.id).update_all(active: false)
+    end
+
+    begin
+      patch_group(@client, group.id, { selected: true })
+    ensure
+      ActiveSupport::Notifications.unsubscribe(assinatura)
+    end
+
+    assert desativou, "o hook de corrida nao disparou"
+    assert_equal 404, response.status
+    assert_equal "not_found", response.parsed_body.dig("errors", 0, "code")
+    assert_not group.reload.selected, "a marcacao precisa ser desfeita"
+  end
+
   test "PATCH /whatsapp_groups/:group_id com group_id inexistente ou não numérico retorna 404" do
     instance = build_instance_with_groups!(@client, [ { remote_jid: "p-12@g.us", subject: "Doze" } ])
     group = instance.whatsapp_groups.first
