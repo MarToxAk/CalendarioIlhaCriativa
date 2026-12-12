@@ -124,18 +124,23 @@ class Api::V1::Ai::ClientsController < Api::V1::Ai::BaseController
   end
 
   # Fase 34 (D-11): marca/desmarca VARIOS grupos de uma vez, tudo ou nada. Corpo:
-  # { "selected_ids": [...], "unselected_ids": [...] } (ao menos uma lista nao vazia, no maximo
-  # 500 ids no total, so ids numericos, nenhum id nas duas listas). Um id fora do escopo (outro
+  # { "selected_ids": [...], "unselected_ids": [...] } (cada chave, se presente, e uma lista de ids;
+  # ao menos uma lista nao vazia, no maximo 500 ids no total, so ids numericos, nenhum id nas duas
+  # listas; formato invalido em qualquer das duas e 400 e nada muda). Um id fora do escopo (outro
   # cliente, inativo, inexistente) -> 404 e NADA muda. 200 devolve os grupos afetados.
   def select_whatsapp_groups
     client   = Client.find(params[:id])
     instance = client.whatsapp_instance
     raise ActiveRecord::RecordNotFound unless instance
 
-    # Um escalar no lugar da lista conta como ausencia (permit descarta).
-    permitted      = params.permit(selected_ids: [], unselected_ids: [])
-    selected_ids   = Array(permitted[:selected_ids])
-    unselected_ids = Array(permitted[:unselected_ids])
+    # WR-02 (34-REVIEW): o tipo e validado ANTES de qualquer efeito. Um escalar, objeto ou item nao
+    # escalar no lugar da lista (que o permit descartaria em silencio) e 400, para o lote nunca ser
+    # aplicado pela metade com 200: so a chave ausente (ou null) conta como lista vazia.
+    selected_ids   = raw_id_list(:selected_ids)
+    unselected_ids = raw_id_list(:unselected_ids)
+    if selected_ids.nil? || unselected_ids.nil?
+      return bad_request("selected_ids e unselected_ids devem ser listas de ids numéricos.")
+    end
 
     unless (selected_ids + unselected_ids).all? { |v| v.to_s.match?(/\A\d+\z/) }
       return bad_request("selected_ids e unselected_ids devem conter apenas ids numéricos.")
@@ -162,6 +167,17 @@ class Api::V1::Ai::ClientsController < Api::V1::Ai::BaseController
       synced_at: instance&.groups_synced_at&.iso8601,
       error:     instance&.groups_sync_error
     }
+  end
+
+  # Lista de ids do corpo, sem filtrar nada em silencio: [] quando a chave esta ausente (ou null),
+  # a lista crua quando e um Array de escalares (String/Integer) e nil quando o formato e invalido
+  # (escalar, objeto ou itens nao escalares). Os valores seguem para a checagem numerica.
+  def raw_id_list(key)
+    value = params[key]
+    return [] if value.nil?
+    return nil unless value.is_a?(Array) && value.all? { |v| v.is_a?(String) || v.is_a?(Integer) }
+
+    value
   end
 
   def bad_request(detail)

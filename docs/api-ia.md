@@ -433,8 +433,9 @@ Corpo: `{ "selected_ids": [3, 4], "unselected_ids": [5] }`. Aplica tudo ou nada:
 (grupo de outro cliente, inativo ou inexistente), responde 404 e **nenhum** grupo muda.
 
 - 200 com a lista dos grupos afetados (mesmo formato dos itens acima, já com o novo `selected`).
-- 400 `bad_request` para id não numérico, as duas listas vazias ou ausentes, o mesmo id nas duas listas ou mais de
-  500 ids no total.
+- 400 `bad_request` para id não numérico, uma lista que não é lista (escalar, objeto ou item não escalar, mesmo que a
+  outra lista seja válida: nada é aplicado pela metade), as duas listas vazias ou ausentes, o mesmo id nas duas listas
+  ou mais de 500 ids no total.
 - 404 para qualquer id fora do escopo do cliente ou cliente sem WhatsApp.
 
 ## 6. Limites

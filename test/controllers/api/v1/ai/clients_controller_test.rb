@@ -512,6 +512,40 @@ class Api::V1::Ai::ClientsControllerTest < ActionDispatch::IntegrationTest
     assert g.reload.selected
   end
 
+  test "PATCH /whatsapp_groups em lote com uma lista malformada e a outra valida e 400 e nao aplica so a parte valida (WR-02)" do
+    instance = build_instance_with_groups!(@client, [
+      { remote_jid: "l-m1@g.us", subject: "M1", selected: false },
+      { remote_jid: "l-m2@g.us", subject: "M2", selected: true }
+    ])
+    m1, m2 = instance.whatsapp_groups.order(:subject).to_a
+
+    {
+      "escalar na lista de marcar"      => { selected_ids: m1.id.to_s, unselected_ids: [ m2.id ] },
+      "escalar na lista de desmarcar"   => { selected_ids: [ m1.id ], unselected_ids: m2.id },
+      "objeto no lugar da lista"        => { selected_ids: { "0" => m1.id }, unselected_ids: [ m2.id ] },
+      "item objeto dentro da lista"     => { selected_ids: [ m1.id, { "a" => 1 } ], unselected_ids: [ m2.id ] },
+      "item lista dentro da lista"      => { selected_ids: [ m1.id ], unselected_ids: [ [ m2.id ] ] },
+      "item booleano dentro da lista"   => { unselected_ids: [ m2.id, true ] }
+    }.each do |rotulo, body|
+      patch_batch(@client, **body)
+
+      assert_equal 400, response.status, rotulo
+      assert_equal "bad_request", response.parsed_body.dig("errors", 0, "code"), rotulo
+      assert_not m1.reload.selected, "#{rotulo}: m1 nao pode ser marcado"
+      assert m2.reload.selected, "#{rotulo}: m2 nao pode ser desmarcado"
+    end
+  end
+
+  test "PATCH /whatsapp_groups em lote aceita null como lista ausente quando a outra e valida (WR-02)" do
+    instance = build_instance_with_groups!(@client, [ { remote_jid: "l-n@g.us", subject: "N", selected: false } ])
+    g = instance.whatsapp_groups.first
+
+    patch_batch(@client, selected_ids: [ g.id ], unselected_ids: nil)
+
+    assert_equal 200, response.status
+    assert g.reload.selected
+  end
+
   test "PATCH /whatsapp_groups em lote aceita exatamente 500 ids numéricos validados contra o escopo" do
     patch_batch(@client, selected_ids: (1..500).to_a)
 
