@@ -132,4 +132,91 @@ class ArteTest < ActiveSupport::TestCase
 
     assert_empty client_calls
   end
+
+  # --- fase 34: D-02 (volta para aprovação) e D-03 (bloqueio por divulgação) ---
+
+  test "content_changed_for_approval? é true para caption, external_url e media_type" do
+    arte = Arte.create!(
+      client: @client, scheduled_on: Date.current, platform: :instagram, media_type: :image,
+      external_url: "https://exemplo.com/a.jpg", status: :approved
+    )
+    refute arte.content_changed_for_approval?
+
+    arte.title = "Só título"
+    refute arte.content_changed_for_approval?
+
+    arte.caption = "Nova"
+    assert arte.content_changed_for_approval?
+    arte.restore_attributes
+    arte.external_url = "https://exemplo.com/b.jpg"
+    assert arte.content_changed_for_approval?
+    arte.restore_attributes
+    arte.media_type = :video
+    assert arte.content_changed_for_approval?
+  end
+
+  test "content_changed_for_approval? é true ao atribuir media_file" do
+    arte = Arte.create!(
+      client: @client, scheduled_on: Date.current, platform: :instagram, media_type: :image,
+      external_url: "https://exemplo.com/a.jpg", status: :approved
+    )
+
+    arte.media_file = { io: file_fixture("sample.jpg").open, filename: "sample.jpg", content_type: "image/jpeg" }
+
+    assert arte.content_changed_for_approval?
+  end
+
+  test "return_to_pending_if_content_changed só volta quando o conteúdo mudou e não salva" do
+    arte = Arte.create!(
+      client: @client, scheduled_on: Date.current, platform: :instagram, media_type: :image,
+      external_url: "https://exemplo.com/a.jpg", status: :approved
+    )
+
+    arte.title = "Só título"
+    assert_equal false, arte.return_to_pending_if_content_changed
+    assert arte.approved?
+
+    arte.caption = "Nova legenda"
+    assert_equal true, arte.return_to_pending_if_content_changed
+    assert arte.pending?
+    assert arte.reload.approved?, "o método só atribui o status, não salva"
+  end
+
+  test "return_to_pending_if_content_changed não faz nada em arte já pending" do
+    arte = Arte.create!(
+      client: @client, scheduled_on: Date.current, platform: :instagram, media_type: :image,
+      external_url: "https://exemplo.com/a.jpg"
+    )
+
+    arte.caption = "Nova"
+
+    assert_equal false, arte.return_to_pending_if_content_changed
+    assert arte.pending?
+  end
+
+  test "locked_by_divulgacao? é false sem divulgação ou só com canceladas e true com as demais" do
+    arte = Arte.new(client: @client, scheduled_on: Date.current, platform: :instagram, media_type: :image, status: :approved)
+    arte.media_file.attach(io: file_fixture("sample.jpg").open, filename: "sample.jpg", content_type: "image/jpeg")
+    arte.save!
+    refute arte.locked_by_divulgacao?
+
+    instance = @client.create_whatsapp_instance!(
+      instance_name: WhatsappInstance.evolution_name_for(@client),
+      connection_state: :connected, groups_synced_at: Time.current
+    )
+    group = instance.whatsapp_groups.create!(remote_jid: "arte-model@g.us", subject: "G", active: true, synced_at: Time.current)
+    divulgacao = @client.divulgacoes.create!(
+      arte: arte, scheduled_for: 3.days.from_now,
+      divulgacao_grupos: [ DivulgacaoGrupo.new(whatsapp_group: group, group_name: "G", remote_jid: group.remote_jid) ]
+    )
+    assert arte.locked_by_divulgacao?
+
+    divulgacao.cancelar!
+    refute arte.locked_by_divulgacao?
+
+    %w[agendada em_andamento concluida].each do |status|
+      divulgacao.update_column(:status, Divulgacao.statuses.fetch(status))
+      assert arte.locked_by_divulgacao?, "status #{status} deveria bloquear"
+    end
+  end
 end

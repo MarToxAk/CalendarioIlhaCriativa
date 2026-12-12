@@ -65,6 +65,12 @@ class Arte < ApplicationRecord
     true
   end
 
+  # D-03: arte usada em divulgação agendada, em andamento ou concluída não pode ser editada
+  # (o que vai ou foi publicado não muda sob os pés). Só a divulgação cancelada libera a edição.
+  def locked_by_divulgacao?
+    divulgacoes.where.not(status: :cancelada).exists?
+  end
+
   private
 
   def broadcasts_revised_to_all

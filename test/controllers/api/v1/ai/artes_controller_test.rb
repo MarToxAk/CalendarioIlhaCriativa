@@ -639,6 +639,218 @@ class Api::V1::Ai::ArtesControllerTest < ActionDispatch::IntegrationTest
     assert_equal 401, response.status
   end
 
+  # ---------------------------------------------------------------------------
+  # PATCH /api/v1/ai/artes/:id — troca de mídia e bloqueio por divulgação (D-01, D-03, D-04)
+  # ---------------------------------------------------------------------------
+
+  test "PATCH multipart troca link por arquivo e volta para pending (D-01)" do
+    arte = create_arte!(status: :approved)
+
+    patch "/api/v1/ai/artes/#{arte.id}",
+          params:  { media_file: fixture_file_upload("sample.jpg", "image/jpeg") },
+          headers: @multipart_headers
+
+    assert_equal 200, response.status
+    body = response.parsed_body
+    assert_equal "upload", body.dig("data", "media_source_type")
+    assert_equal "pending", body.dig("data", "status")
+    assert_equal true, body.dig("meta", "returned_to_pending")
+    assert body.dig("data", "media_url").present?
+    arte.reload
+    assert arte.media_file.attached?
+    assert_nil arte.external_url
+  end
+
+  test "PATCH multipart troca o arquivo e purga o blob antigo depois do commit (D-04)" do
+    arte = build_arte_with_file!(status: :approved)
+    blob_antigo = arte.media_file.blob
+
+    assert_enqueued_with(job: ActiveStorage::PurgeJob) do
+      patch "/api/v1/ai/artes/#{arte.id}",
+            params:  { media_file: fixture_file_upload("sample.jpg", "image/jpeg") },
+            headers: @multipart_headers
+    end
+
+    assert_equal 200, response.status
+    assert_equal "pending", response.parsed_body.dig("data", "status")
+    arte.reload
+    assert arte.media_file.attached?
+    refute_equal blob_antigo.id, arte.media_file.blob.id
+    assert ActiveStorage::Blob.service.exist?(arte.media_file.blob.key), "o arquivo novo deveria estar no storage"
+  end
+
+  test "PATCH external_url em arte com arquivo troca para link e purga o blob antigo (D-04)" do
+    arte = build_arte_with_file!(status: :approved)
+
+    assert_enqueued_with(job: ActiveStorage::PurgeJob) do
+      patch "/api/v1/ai/artes/#{arte.id}",
+            params:  { external_url: "https://example.com/novo-link.jpg" }.to_json,
+            headers: @auth_headers
+    end
+
+    assert_equal 200, response.status
+    body = response.parsed_body
+    assert_equal "link", body.dig("data", "media_source_type")
+    assert_equal "pending", body.dig("data", "status")
+    arte.reload
+    refute arte.media_file.attached?
+    assert_equal "https://example.com/novo-link.jpg", arte.external_url
+  end
+
+  test "PATCH multipart com arquivo e external_url retorna 422 sem alterar nada" do
+    arte = build_arte_with_file!(status: :approved)
+
+    assert_no_difference [ "ActiveStorage::Blob.count", "ActiveStorage::Attachment.count" ] do
+      patch "/api/v1/ai/artes/#{arte.id}",
+            params:  {
+              external_url: "https://example.com/ambos.jpg",
+              media_file:   fixture_file_upload("sample.jpg", "image/jpeg")
+            },
+            headers: @multipart_headers
+    end
+
+    assert_equal 422, response.status
+    error = response.parsed_body.dig("errors", 0)
+    assert_equal "Use arquivo OU link externo, não ambos", error["detail"]
+    assert_equal "base", error["field"]
+    arte.reload
+    assert arte.approved?
+    assert_nil arte.external_url
+  end
+
+  test "PATCH multipart com PDF disfarçado de .jpg retorna 422 sem Blob novo (T-34-10)" do
+    arte = build_arte_with_file!(status: :approved)
+    blob_antigo_id = arte.media_file.blob.id
+    pdf = Tempfile.new([ "disfarce", ".jpg" ], binmode: true)
+    begin
+      pdf.write("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n")
+      pdf.flush
+
+      assert_no_difference [ "ActiveStorage::Blob.count", "ActiveStorage::Attachment.count" ] do
+        patch "/api/v1/ai/artes/#{arte.id}",
+              params:  { media_file: Rack::Test::UploadedFile.new(pdf.path, "image/jpeg") },
+              headers: @multipart_headers
+      end
+    ensure
+      pdf.close!
+    end
+
+    assert_equal 422, response.status
+    error = response.parsed_body.dig("errors", 0)
+    assert_equal "media_file", error["field"]
+    assert_includes error["detail"], "imagem ou vídeo"
+    arte.reload
+    assert arte.approved?
+    assert_equal blob_antigo_id, arte.media_file.blob.id
+  end
+
+  test "PATCH com media_file em texto (JSON) retorna 400 sem alterar a arte (T-34-03)" do
+    arte = create_arte!(status: :approved)
+
+    patch "/api/v1/ai/artes/#{arte.id}",
+          params:  { caption: "x", media_file: "blob_data_simulado" }.to_json,
+          headers: @auth_headers
+
+    assert_equal 400, response.status
+    assert_equal "bad_request", response.parsed_body.dig("errors", 0, "code")
+    assert arte.reload.approved?
+    assert_nil arte.caption
+  end
+
+  test "PATCH com signed id de blob existente retorna 400 e não anexa o blob (T-34-03)" do
+    arte = create_arte!(status: :approved)
+    blob = ActiveStorage::Blob.create_and_upload!(
+      io: file_fixture("sample.jpg").open, filename: "sample.jpg", content_type: "image/jpeg"
+    )
+
+    patch "/api/v1/ai/artes/#{arte.id}",
+          params:  { media_file: blob.signed_id }.to_json,
+          headers: @auth_headers
+
+    assert_equal 400, response.status
+    assert_equal 0, ActiveStorage::Attachment.where(blob_id: blob.id).count
+    refute arte.reload.media_file.attached?
+  end
+
+  test "PATCH multipart com falha de storage responde 503 e não altera a arte (T-34-02)" do
+    arte = build_arte_with_file!(status: :approved, caption: "Legenda original")
+    blob_antigo_id = arte.media_file.blob.id
+    falha = ->(*_args, **_opts) { raise IOError, "s3 fora do ar" }
+
+    ActiveStorage::Blob.service.stub(:upload, falha) do
+      assert_no_difference [ "ActiveStorage::Blob.count", "ActiveStorage::Attachment.count" ] do
+        assert_no_enqueued_jobs(only: ActiveStorage::PurgeJob) do
+          patch "/api/v1/ai/artes/#{arte.id}",
+                params:  { caption: "Nova legenda", media_file: fixture_file_upload("sample.jpg", "image/jpeg") },
+                headers: @multipart_headers
+        end
+      end
+    end
+
+    assert_equal 503, response.status
+    body = response.parsed_body
+    assert_equal "storage_unavailable", body.dig("errors", 0, "code")
+    assert_includes body.dig("errors", 0, "detail"), "nada foi alterado"
+    assert_nil body["data"]
+    arte.reload
+    assert_equal "Legenda original", arte.caption
+    assert arte.approved?
+    assert_equal blob_antigo_id, arte.media_file.blob.id
+  end
+
+  test "PATCH em arte com divulgação agendada retorna 422 e cancelar libera a edição (D-03)" do
+    arte = build_arte_with_file!(status: :approved, caption: "Original")
+    divulgacao = make_divulgacao!(arte)
+
+    patch "/api/v1/ai/artes/#{arte.id}", params: { caption: "Mudou" }.to_json, headers: @auth_headers
+
+    assert_equal 422, response.status
+    error = response.parsed_body.dig("errors", 0)
+    assert_equal "validation_error", error["code"]
+    assert_equal "base", error["field"]
+    assert_includes error["detail"], "divulgação"
+    arte.reload
+    assert_equal "Original", arte.caption
+    assert arte.approved?
+
+    divulgacao.cancelar!
+
+    patch "/api/v1/ai/artes/#{arte.id}", params: { caption: "Mudou" }.to_json, headers: @auth_headers
+
+    assert_equal 200, response.status
+    assert_equal "Mudou", response.parsed_body.dig("data", "caption")
+    assert_equal "pending", response.parsed_body.dig("data", "status")
+  end
+
+  test "PATCH em arte com divulgação em andamento ou concluída retorna 422 (D-03)" do
+    %i[em_andamento concluida].each do |status|
+      arte = build_arte_with_file!(status: :approved, caption: "Original")
+      make_divulgacao!(arte).update_column(:status, Divulgacao.statuses.fetch(status.to_s))
+
+      assert_no_enqueued_jobs(only: ActiveStorage::PurgeJob) do
+        patch "/api/v1/ai/artes/#{arte.id}",
+              params:  { external_url: "https://example.com/#{status}.jpg" }.to_json,
+              headers: @auth_headers
+      end
+
+      assert_equal 422, response.status, "status #{status}"
+      assert_equal "base", response.parsed_body.dig("errors", 0, "field")
+      arte.reload
+      assert_equal "Original", arte.caption
+      assert arte.media_file.attached?
+      assert arte.approved?
+    end
+  end
+
+  test "PATCH em arte com divulgação só cancelada é permitido (D-03)" do
+    arte = build_arte_with_file!(status: :approved)
+    make_divulgacao!(arte).update_column(:status, Divulgacao.statuses.fetch("cancelada"))
+
+    patch "/api/v1/ai/artes/#{arte.id}", params: { caption: "Livre" }.to_json, headers: @auth_headers
+
+    assert_equal 200, response.status
+  end
+
   private
 
   # Arte só com external_url (sem anexo) para o cliente do setup.
@@ -653,6 +865,37 @@ class Api::V1::Ai::ArtesControllerTest < ActionDispatch::IntegrationTest
         client:       @client,
         status:       status
       }.merge(attrs)
+    )
+  end
+
+  # Arte com arquivo anexado (sample.jpg) e sem external_url.
+  def build_arte_with_file!(status:, **attrs)
+    arte = @client.artes.new(
+      {
+        title: "Arte com arquivo", scheduled_on: Date.current, platform: :instagram,
+        media_type: :image, status: status
+      }.merge(attrs)
+    )
+    arte.media_file.attach(fixture_file_upload("sample.jpg", "image/jpeg"))
+    arte.save!
+    arte
+  end
+
+  # Divulgação agendada da arte (instância conectada do cliente, um grupo ativo e escolhido).
+  def make_divulgacao!(arte)
+    instance = @client.whatsapp_instance || @client.create_whatsapp_instance!(
+      instance_name: WhatsappInstance.evolution_name_for(@client),
+      connection_state: :connected, groups_synced_at: Time.current
+    )
+    group = instance.whatsapp_groups.create!(
+      remote_jid: "patch-#{SecureRandom.hex(3)}@g.us", subject: "Grupo", active: true, synced_at: Time.current
+    )
+    @client.divulgacoes.create!(
+      arte: arte,
+      scheduled_for: 3.days.from_now,
+      divulgacao_grupos: [
+        DivulgacaoGrupo.new(whatsapp_group: group, group_name: group.display_name, remote_jid: group.remote_jid)
+      ]
     )
   end
 

@@ -22,6 +22,12 @@
 #   approval_responses fica intacto (D-02, regra em Arte#return_to_pending_if_content_changed);
 #   meta.returned_to_pending informa se a volta aconteceu.
 # - PATCH sem nenhum campo editável, ou com platform/media_type fora do enum, é 400.
+# - O arquivo novo (multipart, campo media_file) troca o anterior; arquivo + external_url
+#   juntos seguem a regra arquivo OU link do model (422). O blob antigo é purgado pelo Active
+#   Storage depois do commit (D-04). media_file que não é upload é 400 (T-33-01).
+# - Arte em divulgação agendada, em andamento ou concluída não é editável: 422 validation_error
+#   com field base; cancelar a divulgação agendada libera a edição (D-03).
+# - Falha de storage no PATCH é 503 storage_unavailable e a arte fica exatamente como estava.
 
 class Api::V1::Ai::ArtesController < Api::V1::Ai::BaseController
   # Falhas do envio dos bytes ao storage (Disk, S3/MinIO). Resolvidas por nome na hora do
@@ -34,6 +40,25 @@ class Api::V1::Ai::ArtesController < Api::V1::Ai::BaseController
     Aws::Errors::ServiceError
     Seahorse::Client::NetworkingError
   ].freeze
+
+  # Exceções internas do PATCH. Sobem de dentro do with_lock (rollback) e viram resposta aqui.
+  class EditBlocked < StandardError; end
+  class MediaStorageUnavailable < StandardError; end
+
+  rescue_from EditBlocked do |e|
+    render_error(code: "validation_error", detail: e.message, field: "base", status: :unprocessable_entity)
+  end
+
+  rescue_from MediaStorageUnavailable do
+    render_error(
+      code:   "storage_unavailable",
+      detail: "Não foi possível gravar o novo arquivo da arte; nada foi alterado. Tente novamente.",
+      status: :service_unavailable
+    )
+  end
+
+  EDIT_BLOCKED_DETAIL = "Esta arte está em uma divulgação agendada, em andamento ou concluída e não pode ser " \
+                        "editada. Cancele a divulgação agendada antes de editar, ou crie uma nova arte."
 
   def index
     # D-01/D-02: from e to são obrigatórios — 400 se ausentes
@@ -101,20 +126,50 @@ class Api::V1::Ai::ArtesController < Api::V1::Ai::BaseController
     render_envelope(data: Api::V1::Ai::ArteSerializer.serialize(@arte), status: :created)
   end
 
-  # D-01/D-02: edita a arte; se o conteúdo aprovável mudou, ela volta para pending.
+  # D-01..D-04: edita a arte; se o conteúdo aprovável mudou, ela volta para pending.
   def update
+    return render_media_file_invalid if media_file_param_invalid?
+
+    upload = params[:media_file].is_a?(ActionDispatch::Http::UploadedFile) ? params[:media_file] : nil
     attrs = edit_params
     return if enum_param_invalid?(attrs)
-    return render_nothing_to_change if attrs.empty?
+    return render_nothing_to_change if attrs.empty? && upload.nil?
 
     arte = Arte.find(params[:id])
     returned = false
-    # with_lock recarrega a linha (FOR UPDATE): atribuir só depois dele. Sem return dentro do
-    # bloco (no Rails 7.1+ ele faria commit).
-    arte.with_lock do
-      arte.assign_attributes(attrs)
-      returned = arte.return_to_pending_if_content_changed
-      arte.save!
+    uploaded_blob = nil
+    begin
+      # with_lock recarrega a linha (FOR UPDATE): atribuir só depois dele. Sem return dentro do
+      # bloco (no Rails 7.1+ ele faria commit).
+      arte.with_lock do
+        raise EditBlocked, EDIT_BLOCKED_DETAIL if arte.locked_by_divulgacao?
+
+        arte.assign_attributes(attrs)
+        blob = swap_media(arte, upload, attrs)
+        returned = arte.return_to_pending_if_content_changed
+        # Valida (tipo, tamanho, arquivo OU link) ANTES de enviar qualquer byte ao storage.
+        arte.validate!
+
+        # O Active Storage só envia o arquivo em after_commit; se o storage falhasse ali, a arte
+        # ficaria apontando para um blob sem arquivo e o antigo já estaria em purge (34-RESEARCH,
+        # achado 3). Por isso o upload vem antes do save: falhou, nada foi gravado.
+        if blob
+          begin
+            blob.upload_without_unfurling(upload.open)
+          rescue StandardError => e
+            raise unless storage_failure?(e)
+
+            Rails.logger.error("[ai/artes#update] falha ao gravar arquivo da arte ##{arte.id}: #{e.class} - #{e.message}")
+            raise MediaStorageUnavailable
+          end
+          uploaded_blob = blob
+        end
+
+        arte.save!
+      end
+    rescue StandardError
+      discard_uploaded_blob(uploaded_blob)
+      raise
     end
 
     render_envelope(
@@ -145,6 +200,36 @@ class Api::V1::Ai::ArtesController < Api::V1::Ai::BaseController
       return true
     end
     false
+  end
+
+  # D-01/D-04: troca arquivo por arquivo, link por arquivo ou arquivo por link, sem chamada
+  # manual de purga (o Active Storage purga o blob antigo depois do commit). Devolve o blob
+  # novo, ainda não gravado nem enviado, ou nil quando não há upload.
+  def swap_media(arte, upload, attrs)
+    if upload
+      blob = ActiveStorage::Blob.build_after_unfurling(
+        io: upload.open, filename: upload.original_filename, content_type: upload.content_type, record: arte
+      )
+      arte.media_file = blob
+      # Troca de link por arquivo; se o corpo trouxe um link junto, o model responde 422.
+      arte.external_url = nil unless attrs[:external_url].present?
+      blob
+    elsif attrs[:external_url].present? && arte.media_file.attached?
+      arte.media_file = nil
+      nil
+    end
+  end
+
+  # Melhor esforço: apaga do storage o arquivo já enviado quando o save falhou e a arte não
+  # chegou a apontar para ele. Se o blob foi gravado (a falha veio depois do commit), o arquivo
+  # é da arte e fica. Nunca mascara o erro original.
+  def discard_uploaded_blob(blob)
+    return if blob.nil?
+    return if blob.id && ActiveStorage::Blob.exists?(id: blob.id)
+
+    blob.delete
+  rescue StandardError => e
+    Rails.logger.error("[ai/artes#update] falha ao apagar arquivo órfão #{blob.key}: #{e.class} - #{e.message}")
   end
 
   def render_nothing_to_change
