@@ -3,6 +3,35 @@ require "active_support/core_ext/integer/time"
 Rails.application.configure do
   # Settings specified here will take precedence over those in config/application.rb.
 
+  # Host(s) publico(s) do app. Fonte unica para config.hosts (HostAuthorization) e para os
+  # links de e-mail (action_mailer.default_url_options), mais abaixo.
+  #   1. APP_HOST: lista separada por virgula (o 1o e o host dos links de e-mail). O compose
+  #      passa string vazia quando a variavel nao existe, por isso `reject(&:empty?)`.
+  #   2. Fallback: host da 1a origin de CORS_ORIGINS (obrigatoria em producao — application.rb
+  #      levanta KeyError sem ela), para um redeploy sem APP_HOST continuar servindo o dominio atual.
+  #   3. Build da imagem (assets:precompile com SECRET_KEY_BASE_DUMMY, sem env de runtime):
+  #      placeholder inocuo, mesmo padrao de excecao de application.rb / initializers/evolution.rb.
+  #   4. Senao, aborta o boot. A lista NUNCA pode ficar vazia: config.hosts vazio desliga o
+  #      HostAuthorization (allow-all).
+  app_hosts = ENV["APP_HOST"].to_s.split(",").map(&:strip).reject(&:empty?)
+  if app_hosts.empty?
+    cors_origin = ENV["CORS_ORIGINS"].to_s.split(",").map(&:strip).reject(&:empty?).first
+    cors_host = begin
+      URI.parse(cors_origin).host if cors_origin
+    rescue URI::InvalidURIError
+      nil
+    end
+    app_hosts = [ cors_host ] if cors_host.present?
+  end
+  if app_hosts.empty?
+    if ENV["SECRET_KEY_BASE_DUMMY"].present?
+      app_hosts = [ "build.invalid" ]
+    else
+      raise "APP_HOST ausente: defina APP_HOST com o host publico do app " \
+            "(ex.: calendario.SEU-DOMINIO.com.br) ou CORS_ORIGINS com a origin publica."
+    end
+  end
+
   # Code is not reloaded between requests.
   config.enable_reloading = false
 
@@ -63,7 +92,9 @@ Rails.application.configure do
   # Set host to be used by links generated in mailer templates.
   # Casado com config.hosts abaixo — sem isto o link de reset de senha (PasswordsMailer)
   # sai apontando para example.com em producao. Fase 25 / D-09 (Deviation Rule 2).
-  config.action_mailer.default_url_options = { host: "ilhacriativa.autopyweb.com.br", protocol: "https" }
+  # Usa o 1o host de app_hosts (APP_HOST, com fallback no host de CORS_ORIGINS). Numa troca de
+  # dominio, liste o novo primeiro em APP_HOST para os links de e-mail ja apontarem para ele.
+  config.action_mailer.default_url_options = { host: app_hosts.first, protocol: "https" }
 
   # Specify outgoing SMTP server. Remember to add smtp/* credentials via bin/rails credentials:edit.
   # config.action_mailer.smtp_settings = {
@@ -85,10 +116,10 @@ Rails.application.configure do
   config.active_record.attributes_for_inspect = [ :id ]
 
   # Enable DNS rebinding protection and other `Host` header attacks — D-09 / Security V14.
-  # Allow-list restrita ao host publico do app (o Caddy encaminha o Host original).
-  config.hosts = [
-    "ilhacriativa.autopyweb.com.br" # host publico do app (fase 25, D-09)
-  ]
+  # Allow-list restrita ao(s) host(s) publico(s) do app (o proxy encaminha o Host original) — fase 25, D-09.
+  # Vem de APP_HOST (ver topo do arquivo). Durante uma troca de dominio, APP_HOST pode listar o
+  # novo e o antigo ate o antigo sair do ar.
+  config.hosts = app_hosts
   #
   # Skip DNS rebinding protection for the default health check endpoint.
   config.host_authorization = { exclude: ->(request) { request.path == "/up" } }

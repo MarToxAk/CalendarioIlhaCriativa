@@ -14,7 +14,7 @@
 #   Obrigatórias:
 #     POSTGRES_PASSWORD
 #     RAILS_MASTER_KEY
-#     CORS_ORIGINS                                  (ex.: https://ilhacriativa.autopyweb.com.br)
+#     CORS_ORIGINS                                  (ex.: https://calendario.SEU-DOMINIO.com.br)
 #     EVOLUTION_BASE_URL                            (https://...)
 #     EVOLUTION_GLOBAL_API_KEY
 #     EVOLUTION_WEBHOOK_HMAC_KEY
@@ -28,6 +28,8 @@
 #   Opcionais:
 #     WEB_PORT                             (default 5881 — porta do host que o nginx-proxy-manager encaminha)
 #     AWS_REGION                                    (default us-east-1)
+#     APP_HOST                             (host(s) público(s) aceito(s) pelo Rails, separados por vírgula;
+#                                           default = host do CORS_ORIGINS)
 #
 # O boot em produção é fail-fast: falta de qualquer obrigatória derruba o
 # serviço com mensagem clara (config/initializers/evolution.rb + application.rb).
@@ -80,6 +82,8 @@ services:
       # a ausencia levanta KeyError e o servico entra em crash-loop (restart: unless-stopped).
       # O valor (uma origin publica, nao segredo) vem do .env do host. Ver 25-REVIEW.md CR-02.
       CORS_ORIGINS: ${CORS_ORIGINS}
+      # Host público aceito pelo Rails (config.hosts + links de e-mail) — ver config/environments/production.rb.
+      APP_HOST: ${APP_HOST:-}
       # INFRA-03 — timezone_check.rb aborta o boot em producao se TZ != America/Sao_Paulo
       # (config.active_record.default_timezone = :local exige TZ fixo). Ver 25-RESEARCH.md Pattern 4 / Pitfall 5.
       TZ: America/Sao_Paulo
@@ -137,6 +141,8 @@ services:
       RAILS_LOG_TO_STDOUT: "true"
       # CR-02 — mesma exigencia do web: CORS_ORIGINS sem default em producao (KeyError -> crash-loop).
       CORS_ORIGINS: ${CORS_ORIGINS}
+      # Mesmo APP_HOST do web: e-mails com link saem via deliver_later no worker (default_url_options).
+      APP_HOST: ${APP_HOST:-}
       # INFRA-03 — TZ tem que estar nos DOIS servicos (web + jobs) ou o timezone_check.rb
       # aborta o boot de quem faltar. Jobs agendados usam o wall-clock local (America/Sao_Paulo).
       TZ: America/Sao_Paulo

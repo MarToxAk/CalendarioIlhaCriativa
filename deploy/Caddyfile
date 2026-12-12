@@ -2,10 +2,13 @@
 # TLS automatico via Let's Encrypt quando as portas 80/443 do host estao acessiveis pela internet.
 # O upstream `web:3000` e o servico `web` do docker-compose.yml — HTTP puro atras deste proxy
 # (production.rb tem config.assume_ssl + config.force_ssl; o proxy e quem termina o TLS).
-# Caddy encaminha o header Host original, entao config.hosts em production.rb valida
-# "ilhacriativa.autopyweb.com.br". Ver 25-RESEARCH.md Pitfall 5.
+# O host do site vem da variavel de ambiente APP_HOST (um unico host, ex.:
+# calendario.SEU-DOMINIO.com.br) — o mesmo valor validado por config.hosts em production.rb
+# (o Caddy encaminha o header Host original). Sem default de proposito: um default levaria o
+# Caddy a pedir certificado para um dominio inexistente. Este arquivo e opcional: a stack atual
+# usa nginx-proxy-manager na frente do `web`. Ver 25-RESEARCH.md Pitfall 5.
 
-ilhacriativa.autopyweb.com.br {
+{$APP_HOST} {
 	reverse_proxy web:3000
 }
 
