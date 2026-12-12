@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_12_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_12_150000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -269,6 +269,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_140000) do
     t.datetime "synced_at"
     t.datetime "updated_at", null: false
     t.bigint "whatsapp_instance_id", null: false
+    t.boolean "selected", default: true, null: false
     t.index ["whatsapp_instance_id", "active"], name: "index_whatsapp_groups_on_whatsapp_instance_id_and_active"
     t.index ["whatsapp_instance_id", "remote_jid"], name: "index_whatsapp_groups_on_whatsapp_instance_id_and_remote_jid", unique: true
     t.index ["whatsapp_instance_id"], name: "index_whatsapp_groups_on_whatsapp_instance_id"

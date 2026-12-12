@@ -213,6 +213,26 @@ class Api::V1::Ai::DivulgacoesControllerTest < ActionDispatch::IntegrationTest
     assert_not_found valid_body(whatsapp_group_ids: [ @g1.id, @g_inativo.id ])
   end
 
+  test "POST create com grupo nao escolhido (selected false) retorna 404 generico e nada e gravado" do
+    @g2.update_column(:selected, false)
+    assert_not_found valid_body(whatsapp_group_ids: [ @g1.id, @g2.id ])
+  end
+
+  test "ponta a ponta: PATCH selected false pela API e depois POST /divulgacoes com o mesmo grupo e 404" do
+    patch "/api/v1/ai/clients/#{@client.id}/whatsapp_groups/#{@g2.id}",
+          params: { selected: false }.to_json, headers: @auth_headers
+    assert_equal 200, response.status
+    assert_equal false, response.parsed_body.dig("data", "selected")
+
+    assert_not_found valid_body(whatsapp_group_ids: [ @g1.id, @g2.id ])
+
+    # Um grupo ainda escolhido continua agendavel.
+    assert_difference "Divulgacao.count", 1 do
+      post_divulgacao(valid_body(whatsapp_group_ids: [ @g1.id ]))
+    end
+    assert_equal 201, response.status
+  end
+
   # --- GET index (fase 32-02: D-03, D-10..D-13) -------------------------------------
 
   test "GET index sem Bearer retorna 401 unauthorized" do

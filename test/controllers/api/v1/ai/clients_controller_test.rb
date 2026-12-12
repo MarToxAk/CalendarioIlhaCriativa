@@ -173,7 +173,7 @@ class Api::V1::Ai::ClientsControllerTest < ActionDispatch::IntegrationTest
     body = response.parsed_body
     assert_equal [], body["errors"]
     assert_equal 2, body["data"].size
-    assert_equal %w[display_name id remote_jid], body["data"].flat_map(&:keys).uniq.sort
+    assert_equal %w[display_name id remote_jid selected], body["data"].flat_map(&:keys).uniq.sort
     assert_equal instance.whatsapp_groups.where(active: true).pluck(:id).sort, body["data"].map { |g| g["id"] }.sort
     assert_not_includes body["data"].map { |g| g["remote_jid"] }, "inativo@g.us"
   end
@@ -277,7 +277,126 @@ class Api::V1::Ai::ClientsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "page_out_of_range", response.parsed_body.dig("errors", 0, "code")
   end
 
+  # ---------------------------------------------------------------------------
+  # PATCH /api/v1/ai/clients/:id/whatsapp_groups/:group_id — fase 34 (D-10, D-11)
+  # ---------------------------------------------------------------------------
+
+  test "PATCH /whatsapp_groups/:group_id sem autenticação retorna 401" do
+    instance = build_instance_with_groups!(@client, [ { remote_jid: "p-auth@g.us", subject: "Auth" } ])
+    group = instance.whatsapp_groups.first
+
+    patch "/api/v1/ai/clients/#{@client.id}/whatsapp_groups/#{group.id}",
+          params: { selected: false }.to_json, headers: { "Content-Type" => "application/json" }
+
+    assert_equal 401, response.status
+    assert group.reload.selected
+  end
+
+  test "PATCH /whatsapp_groups/:group_id com selected false desmarca e true volta a marcar" do
+    instance = build_instance_with_groups!(@client, [ { remote_jid: "p-1@g.us", subject: "Um" } ])
+    group = instance.whatsapp_groups.first
+    assert group.selected, "default do banco e true"
+
+    patch_group(@client, group.id, { selected: false })
+
+    assert_equal 200, response.status
+    data = response.parsed_body["data"]
+    assert_equal({ "id" => group.id, "remote_jid" => "p-1@g.us", "display_name" => "Um", "selected" => false }, data)
+    assert_equal false, group.reload.selected
+
+    patch_group(@client, group.id, { selected: true })
+
+    assert_equal 200, response.status
+    assert_equal true, response.parsed_body.dig("data", "selected")
+    assert group.reload.selected
+  end
+
+  test "PATCH /whatsapp_groups/:group_id aceita selected como texto true/false" do
+    instance = build_instance_with_groups!(@client, [ { remote_jid: "p-txt@g.us", subject: "Texto" } ])
+    group = instance.whatsapp_groups.first
+
+    patch_group(@client, group.id, { selected: "false" })
+    assert_equal 200, response.status
+    assert_equal false, group.reload.selected
+
+    patch_group(@client, group.id, { selected: "true" })
+    assert_equal 200, response.status
+    assert group.reload.selected
+  end
+
+  test "PATCH /whatsapp_groups/:group_id de grupo de outro cliente retorna 404 e o grupo do outro não muda" do
+    build_instance_with_groups!(@client, [ { remote_jid: "meu-p@g.us", subject: "Meu" } ])
+    outro = build_instance_with_groups!(@another_client, [ { remote_jid: "alheio-p@g.us", subject: "Alheio" } ]).whatsapp_groups.first
+
+    patch_group(@client, outro.id, { selected: false })
+
+    assert_equal 404, response.status
+    assert_equal "not_found", response.parsed_body.dig("errors", 0, "code")
+    assert outro.reload.selected
+  end
+
+  test "PATCH /whatsapp_groups/:group_id nao cruza clientes-irmaos que compartilham o instance_name" do
+    shared_name = "selecao_sibling_#{SecureRandom.hex(4)}"
+    build_instance_with_groups!(@client, [ { remote_jid: "irm-a@g.us", subject: "A" } ], instance_name: shared_name)
+    irmao = build_instance_with_groups!(@another_client, [ { remote_jid: "irm-b@g.us", subject: "B" } ], instance_name: shared_name)
+             .whatsapp_groups.first
+
+    patch_group(@client, irmao.id, { selected: false })
+
+    assert_equal 404, response.status
+    assert irmao.reload.selected
+  end
+
+  test "PATCH /whatsapp_groups/:group_id de grupo inativo retorna 404 e nada muda" do
+    inativo = build_instance_with_groups!(@client, [ { remote_jid: "p-in@g.us", subject: "Inativo", active: false } ])
+              .whatsapp_groups.first
+
+    patch_group(@client, inativo.id, { selected: false })
+
+    assert_equal 404, response.status
+    assert inativo.reload.selected
+  end
+
+  test "PATCH /whatsapp_groups/:group_id com group_id inexistente ou não numérico retorna 404" do
+    instance = build_instance_with_groups!(@client, [ { remote_jid: "p-12@g.us", subject: "Doze" } ])
+    group = instance.whatsapp_groups.first
+
+    patch_group(@client, 0, { selected: false })
+    assert_equal 404, response.status
+
+    # "<id>abc" nao pode virar o grupo <id> pelo cast.
+    patch "/api/v1/ai/clients/#{@client.id}/whatsapp_groups/#{group.id}abc",
+          params: { selected: false }.to_json, headers: @auth_headers
+    assert_equal 404, response.status
+    assert group.reload.selected
+  end
+
+  test "PATCH /whatsapp_groups/:group_id com selected inválido ou ausente retorna 400" do
+    instance = build_instance_with_groups!(@client, [ { remote_jid: "p-400@g.us", subject: "Quatrocentos" } ])
+    group = instance.whatsapp_groups.first
+
+    [ { selected: "sim" }, { selected: 1 }, { selected: [ true ] }, { selected: nil }, {} ].each do |body|
+      patch_group(@client, group.id, body)
+
+      assert_equal 400, response.status, body.inspect
+      assert_equal "bad_request", response.parsed_body.dig("errors", 0, "code")
+    end
+    assert group.reload.selected
+  end
+
+  test "PATCH /whatsapp_groups/:group_id de cliente sem instância ou inexistente retorna 404" do
+    patch_group(@client, 1, { selected: false })
+    assert_equal 404, response.status
+
+    patch "/api/v1/ai/clients/0/whatsapp_groups/1", params: { selected: false }.to_json, headers: @auth_headers
+    assert_equal 404, response.status
+  end
+
   private
+
+  def patch_group(client, group_id, body)
+    patch "/api/v1/ai/clients/#{client.id}/whatsapp_groups/#{group_id}", params: body.to_json, headers: @auth_headers
+  end
 
   # Cria a instância do cliente (conectada) com os grupos dados; active: true por padrão.
   def build_instance_with_groups!(client, groups, instance_name: WhatsappInstance.evolution_name_for(client))

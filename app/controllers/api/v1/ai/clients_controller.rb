@@ -55,4 +55,38 @@ class Api::V1::Ai::ClientsController < Api::V1::Ai::BaseController
       meta: { pagination: pagination_meta(@pagy) }
     )
   end
+
+  # Fase 34 (D-11): marca ou desmarca UM grupo para divulgacao. O grupo e resolvido SO pela linha de
+  # instancia do proprio cliente e SO entre os ativos (Whatsapp::GroupSelection): grupo de outro
+  # cliente, inativo, inexistente, sem instancia ou group_id nao numerico ("12abc") -> 404 generico.
+  # `selected` e estrito (true, false, "true" ou "false"); qualquer outra coisa -> 400.
+  def update_whatsapp_group
+    client   = Client.find(params[:id])
+    instance = client.whatsapp_instance
+    raise ActiveRecord::RecordNotFound unless instance
+    raise ActiveRecord::RecordNotFound unless params[:group_id].to_s.match?(/\A\d+\z/)
+
+    selected = parse_selected_flag(params[:selected])
+    if selected.nil?
+      return render_error(code: "bad_request", detail: "selected deve ser true ou false.", status: :bad_request)
+    end
+
+    group_id = params[:group_id].to_i
+    groups = Whatsapp::GroupSelection.new(instance).apply(
+      selected_ids:   selected ? [ group_id ] : [],
+      unselected_ids: selected ? [] : [ group_id ]
+    )
+
+    render_envelope(data: Api::V1::Ai::WhatsappGroupSerializer.serialize(groups.first))
+  end
+
+  private
+
+  # true/false (JSON) ou "true"/"false" (form); qualquer outro valor devolve nil.
+  def parse_selected_flag(value)
+    case value
+    when true, "true" then true
+    when false, "false" then false
+    end
+  end
 end

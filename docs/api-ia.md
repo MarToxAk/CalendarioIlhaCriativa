@@ -140,7 +140,7 @@ Corpo JSON:
 | `client_id` | Obrigatório. Nunca é inferido da arte |
 | `arte_id` | Obrigatório. A arte precisa ser do cliente informado |
 | `scheduled_for` | Obrigatório, ISO 8601 com offset, **no futuro** |
-| `whatsapp_group_ids` | Lista de ids numéricos obtidos em `/clients/:id/whatsapp_groups`. Pelo menos um. Id não numérico: 400. Grupo inexistente, inativo ou de outro cliente: 404 |
+| `whatsapp_group_ids` | Lista de ids numéricos obtidos em `/clients/:id/whatsapp_groups`. Pelo menos um. Id não numérico: 400. Grupo inexistente, inativo, não escolhido ou de outro cliente: 404 |
 
 Resposta 201 com a divulgação criada (`status: "agendada"`, um item de `grupos` por grupo, todos `pendente`).
 O campo `status` não pode ser enviado: a divulgação nasce sempre agendada.
@@ -340,11 +340,21 @@ Lista só os grupos **ativos** do cliente, lidos do cache local (não consulta o
 Ordem: nome crescente, grupos sem nome por último. Paginado. Cada item:
 
 ```json
-{ "id": 3, "remote_jid": "120363000000000001@g.us", "display_name": "Clientes VIP" }
+{ "id": 3, "remote_jid": "120363000000000001@g.us", "display_name": "Clientes VIP", "selected": true }
 ```
 
-O `id` é o valor a enviar em `whatsapp_group_ids`. Cliente sem WhatsApp conectado: 200 com lista vazia
+O `id` é o valor a enviar em `whatsapp_group_ids`. `selected` é a escolha de divulgação: só grupos ativos **e**
+escolhidos (`selected: true`) aceitam divulgação. Cliente sem WhatsApp conectado: 200 com lista vazia
 (avise o humano que o cliente precisa parear o WhatsApp no painel antes).
+
+#### `PATCH /clients/:id/whatsapp_groups/:group_id` — marca ou desmarca um grupo para divulgação
+
+Corpo: `{ "selected": false }` (aceita `true` ou `false`, também como texto `"true"`/`"false"`). Só grupos **ativos** do
+próprio cliente podem ser marcados ou desmarcados.
+
+- 200 com o grupo (mesmo formato do item acima, já com o novo `selected`).
+- 400 `bad_request` se `selected` estiver ausente ou não for `true`/`false`.
+- 404 para grupo de outro cliente, inativo, inexistente, cliente sem WhatsApp ou `group_id` não numérico.
 
 ## 6. Limites
 
