@@ -392,7 +392,144 @@ class Api::V1::Ai::ClientsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 404, response.status
   end
 
+  # --- GET com filtro selected (fase 34, D-11) -------------------------------------
+
+  test "GET /whatsapp_groups sem selected lista só os ativos escolhidos" do
+    build_instance_with_groups!(@client, [
+      { remote_jid: "s-1@g.us", subject: "Escolhido" },
+      { remote_jid: "s-2@g.us", subject: "Desmarcado", selected: false },
+      { remote_jid: "s-3@g.us", subject: "Inativo", active: false }
+    ])
+
+    get "/api/v1/ai/clients/#{@client.id}/whatsapp_groups", headers: @auth_headers
+
+    assert_equal 200, response.status
+    assert_equal [ "s-1@g.us" ], response.parsed_body["data"].map { |g| g["remote_jid"] }
+    assert_equal [ true ], response.parsed_body["data"].map { |g| g["selected"] }
+  end
+
+  test "GET /whatsapp_groups?selected=false lista só os desmarcados ativos e selected=all lista os dois" do
+    build_instance_with_groups!(@client, [
+      { remote_jid: "s-1@g.us", subject: "Escolhido" },
+      { remote_jid: "s-2@g.us", subject: "Desmarcado", selected: false },
+      { remote_jid: "s-3@g.us", subject: "Inativo", active: false, selected: false }
+    ])
+
+    get "/api/v1/ai/clients/#{@client.id}/whatsapp_groups", params: { selected: "false" }, headers: @auth_headers
+    assert_equal 200, response.status
+    assert_equal [ "s-2@g.us" ], response.parsed_body["data"].map { |g| g["remote_jid"] }
+    assert_equal [ false ], response.parsed_body["data"].map { |g| g["selected"] }
+
+    get "/api/v1/ai/clients/#{@client.id}/whatsapp_groups", params: { selected: "all" }, headers: @auth_headers
+    assert_equal 200, response.status
+    # Ordem por nome: "Desmarcado" antes de "Escolhido".
+    assert_equal [ [ "s-2@g.us", false ], [ "s-1@g.us", true ] ],
+                 response.parsed_body["data"].map { |g| [ g["remote_jid"], g["selected"] ] }
+  end
+
+  test "GET /whatsapp_groups com selected inválido retorna 400" do
+    build_instance_with_groups!(@client, [ { remote_jid: "s-4@g.us", subject: "Quatro" } ])
+
+    [ { selected: "abc" }, { selected: "" }, { "selected[]" => "true" }, { "selected[a]" => "true" } ].each do |params|
+      get "/api/v1/ai/clients/#{@client.id}/whatsapp_groups", params: params, headers: @auth_headers
+
+      assert_equal 400, response.status, params.inspect
+      assert_equal "bad_request", response.parsed_body.dig("errors", 0, "code")
+    end
+  end
+
+  # --- PATCH em lote (fase 34, D-11) --------------------------------------------------
+
+  test "PATCH /whatsapp_groups em lote sem autenticação retorna 401" do
+    patch "/api/v1/ai/clients/#{@client.id}/whatsapp_groups",
+          params: { selected_ids: [ 1 ] }.to_json, headers: { "Content-Type" => "application/json" }
+
+    assert_equal 401, response.status
+  end
+
+  test "PATCH /whatsapp_groups em lote marca e desmarca na mesma chamada" do
+    instance = build_instance_with_groups!(@client, [
+      { remote_jid: "l-a@g.us", subject: "A", selected: false },
+      { remote_jid: "l-b@g.us", subject: "B", selected: true },
+      { remote_jid: "l-c@g.us", subject: "C", selected: true }
+    ])
+    a, b, c = instance.whatsapp_groups.order(:subject).to_a
+
+    patch_batch(@client, selected_ids: [ a.id ], unselected_ids: [ b.id ])
+
+    assert_equal 200, response.status
+    assert_equal [ [ a.id, true ], [ b.id, false ] ], response.parsed_body["data"].map { |g| [ g["id"], g["selected"] ] }
+    assert a.reload.selected
+    assert_not b.reload.selected
+    assert c.reload.selected, "grupo fora do lote nao muda"
+  end
+
+  test "PATCH /whatsapp_groups em lote com um id de outro cliente retorna 404 e nenhum grupo muda" do
+    meu = build_instance_with_groups!(@client, [ { remote_jid: "l-meu@g.us", subject: "Meu" } ]).whatsapp_groups.first
+    alheio = build_instance_with_groups!(@another_client, [ { remote_jid: "l-alheio@g.us", subject: "Alheio" } ]).whatsapp_groups.first
+
+    patch_batch(@client, unselected_ids: [ meu.id, alheio.id ])
+
+    assert_equal 404, response.status
+    assert_equal "not_found", response.parsed_body.dig("errors", 0, "code")
+    assert meu.reload.selected, "tudo ou nada"
+    assert alheio.reload.selected
+  end
+
+  test "PATCH /whatsapp_groups em lote com grupo inativo retorna 404 e nada muda" do
+    instance = build_instance_with_groups!(@client, [
+      { remote_jid: "l-ok@g.us", subject: "Ok" },
+      { remote_jid: "l-in@g.us", subject: "Inativo", active: false }
+    ])
+    ok, inativo = instance.whatsapp_groups.order(:subject).to_a.then { |gs| [ gs.find { |g| g.active }, gs.find { |g| !g.active } ] }
+
+    patch_batch(@client, unselected_ids: [ ok.id, inativo.id ])
+
+    assert_equal 404, response.status
+    assert ok.reload.selected
+  end
+
+  test "PATCH /whatsapp_groups em lote valida o corpo com 400" do
+    instance = build_instance_with_groups!(@client, [ { remote_jid: "l-v@g.us", subject: "V" } ])
+    g = instance.whatsapp_groups.first
+
+    {
+      "id nao numerico"            => { selected_ids: [ g.id, "12abc" ] },
+      "id aninhado"                => { unselected_ids: [ [ g.id ] ] },
+      "listas vazias"              => { selected_ids: [], unselected_ids: [] },
+      "listas ausentes"            => {},
+      "escalar no lugar da lista"  => { selected_ids: g.id },
+      "id nas duas listas"         => { selected_ids: [ g.id ], unselected_ids: [ g.id ] },
+      "mais de 500 ids"            => { selected_ids: (1..501).to_a }
+    }.each do |rotulo, body|
+      patch_batch(@client, **body)
+
+      assert_equal 400, response.status, rotulo
+      assert_equal "bad_request", response.parsed_body.dig("errors", 0, "code"), rotulo
+    end
+    assert g.reload.selected
+  end
+
+  test "PATCH /whatsapp_groups em lote aceita exatamente 500 ids numéricos validados contra o escopo" do
+    patch_batch(@client, selected_ids: (1..500).to_a)
+
+    # Sem instancia: o limite nao e atingido, o cliente nao tem grupos -> 404.
+    assert_equal 404, response.status
+  end
+
+  test "PATCH /whatsapp_groups em lote de cliente sem instância ou inexistente retorna 404" do
+    patch_batch(@client, selected_ids: [ 1 ])
+    assert_equal 404, response.status
+
+    patch "/api/v1/ai/clients/0/whatsapp_groups", params: { selected_ids: [ 1 ] }.to_json, headers: @auth_headers
+    assert_equal 404, response.status
+  end
+
   private
+
+  def patch_batch(client, **body)
+    patch "/api/v1/ai/clients/#{client.id}/whatsapp_groups", params: body.to_json, headers: @auth_headers
+  end
 
   def patch_group(client, group_id, body)
     patch "/api/v1/ai/clients/#{client.id}/whatsapp_groups/#{group_id}", params: body.to_json, headers: @auth_headers

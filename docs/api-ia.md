@@ -347,6 +347,11 @@ O `id` é o valor a enviar em `whatsapp_group_ids`. `selected` é a escolha de d
 escolhidos (`selected: true`) aceitam divulgação. Cliente sem WhatsApp conectado: 200 com lista vazia
 (avise o humano que o cliente precisa parear o WhatsApp no painel antes).
 
+Parâmetro opcional `selected`: `true` (padrão, só os escolhidos, os ids válidos para `whatsapp_group_ids`), `false`
+(só os desmarcados) ou `all` (os dois, com o flag em cada item). Outro valor: 400 `bad_request`. Grupos inativos nunca
+são listados. Os grupos novos trazidos pela sincronização com o WhatsApp chegam **desmarcados**
+(`selected: false`) e a sincronização nunca desfaz uma escolha já feita.
+
 #### `PATCH /clients/:id/whatsapp_groups/:group_id` — marca ou desmarca um grupo para divulgação
 
 Corpo: `{ "selected": false }` (aceita `true` ou `false`, também como texto `"true"`/`"false"`). Só grupos **ativos** do
@@ -355,6 +360,16 @@ próprio cliente podem ser marcados ou desmarcados.
 - 200 com o grupo (mesmo formato do item acima, já com o novo `selected`).
 - 400 `bad_request` se `selected` estiver ausente ou não for `true`/`false`.
 - 404 para grupo de outro cliente, inativo, inexistente, cliente sem WhatsApp ou `group_id` não numérico.
+
+#### `PATCH /clients/:id/whatsapp_groups` — marca ou desmarca vários grupos de uma vez
+
+Corpo: `{ "selected_ids": [3, 4], "unselected_ids": [5] }`. Aplica tudo ou nada: se um único id estiver fora do escopo
+(grupo de outro cliente, inativo ou inexistente), responde 404 e **nenhum** grupo muda.
+
+- 200 com a lista dos grupos afetados (mesmo formato dos itens acima, já com o novo `selected`).
+- 400 `bad_request` para id não numérico, as duas listas vazias ou ausentes, o mesmo id nas duas listas ou mais de
+  500 ids no total.
+- 404 para qualquer id fora do escopo do cliente ou cliente sem WhatsApp.
 
 ## 6. Limites
 

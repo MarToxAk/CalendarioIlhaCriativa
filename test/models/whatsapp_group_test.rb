@@ -49,6 +49,17 @@ class WhatsappGroupTest < ActiveSupport::TestCase
     refute_includes @instance.whatsapp_groups.inactive_groups, active
   end
 
+  test "selected defaults to true and available_for_divulgacao requires active and selected" do
+    escolhido  = WhatsappGroup.create!(whatsapp_instance: @instance, remote_jid: "e@g.us", active: true)
+    desmarcado = WhatsappGroup.create!(whatsapp_instance: @instance, remote_jid: "d@g.us", active: true, selected: false)
+    inativo    = WhatsappGroup.create!(whatsapp_instance: @instance, remote_jid: "i@g.us", active: false)
+
+    assert escolhido.selected
+    assert_equal [ escolhido ], @instance.whatsapp_groups.available_for_divulgacao.to_a
+    assert_not_includes @instance.whatsapp_groups.available_for_divulgacao, desmarcado
+    assert_not_includes @instance.whatsapp_groups.available_for_divulgacao, inativo
+  end
+
   # --- invariante de escopo (assumption_delta_decision) ------------------
   test "every whatsapp_group resolves to exactly one client via its instance" do
     group = WhatsappGroup.create!(whatsapp_instance: @instance, remote_jid: "c@g.us")

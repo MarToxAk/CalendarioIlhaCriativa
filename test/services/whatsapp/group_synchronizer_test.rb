@@ -165,4 +165,71 @@ class Whatsapp::GroupSynchronizerTest < ActiveSupport::TestCase
     assert_equal [ instance2.id ], instance2.whatsapp_groups.pluck(:whatsapp_instance_id).uniq
     assert_equal @instance.reload.groups_synced_at, instance2.reload.groups_synced_at
   end
+
+  # --- fase 34 (D-10): sync traz grupos novos desmarcados e nunca sobrescreve a escolha ---
+  test "first batch inserts new groups with selected false" do
+    fake = FakeEvolutionClient.new([ [ group(1), group(2) ] ])
+    Whatsapp::GroupSynchronizer.new(@instance, client_api: fake).call
+
+    assert_equal [ false, false ], @instance.whatsapp_groups.order(:remote_jid).map(&:selected)
+    assert_equal 0, @instance.whatsapp_groups.available_for_divulgacao.count
+  end
+
+  test "re-sync never overwrites the selection of known groups" do
+    payload = [ group(1), group(2) ]
+    fake = FakeEvolutionClient.new([ payload, payload ])
+    synchronizer = Whatsapp::GroupSynchronizer.new(@instance, client_api: fake)
+    synchronizer.call
+    escolhido = @instance.whatsapp_groups.find_by!(remote_jid: "1@g.us")
+    desmarcado = @instance.whatsapp_groups.find_by!(remote_jid: "2@g.us")
+    escolhido.update!(selected: true)
+
+    synchronizer.call
+
+    assert escolhido.reload.selected
+    assert_not desmarcado.reload.selected
+  end
+
+  test "a group that disappeared and came back keeps its previous selection" do
+    fake = FakeEvolutionClient.new([ [ group(1), group(2) ], [ group(2) ], [ group(1), group(2) ] ])
+    synchronizer = Whatsapp::GroupSynchronizer.new(@instance, client_api: fake)
+    synchronizer.call
+    escolhido = @instance.whatsapp_groups.find_by!(remote_jid: "1@g.us")
+    escolhido.update!(selected: true)
+
+    synchronizer.call
+    assert_not escolhido.reload.active
+    assert escolhido.selected
+
+    synchronizer.call
+    assert escolhido.reload.active
+    assert escolhido.selected, "reativar nao pode limpar a escolha"
+  end
+
+  test "sync still refreshes subject and announce of known groups" do
+    fake = FakeEvolutionClient.new([ [ group(1, subject: "Antigo") ], [ group(1, subject: "Novo", announce: true) ] ])
+    synchronizer = Whatsapp::GroupSynchronizer.new(@instance, client_api: fake)
+    synchronizer.call
+    synchronizer.call
+
+    g = @instance.whatsapp_groups.find_by!(remote_jid: "1@g.us")
+    assert_equal "Novo", g.subject
+    assert g.announce
+  end
+
+  test "sibling instances receive new groups unselected and keep their own selection" do
+    client2 = Client.create!(name: "Test GroupSync Irmão Sel", password: "senha1234", password_confirmation: "senha1234")
+    instance2 = WhatsappInstance.create!(
+      client: client2, instance_name: @instance.instance_name, token: @instance.token, connection_state: :connected
+    )
+    fake = FakeEvolutionClient.new([ [ group(1) ], [ group(1), group(2) ] ])
+    synchronizer = Whatsapp::GroupSynchronizer.new(@instance, client_api: fake)
+    synchronizer.call
+    instance2.whatsapp_groups.find_by!(remote_jid: "1@g.us").update!(selected: true)
+
+    synchronizer.call
+
+    assert_equal [ false, false ], @instance.whatsapp_groups.order(:remote_jid).map(&:selected)
+    assert_equal [ true, false ], instance2.whatsapp_groups.order(:remote_jid).map(&:selected)
+  end
 end

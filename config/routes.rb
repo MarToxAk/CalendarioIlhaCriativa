@@ -84,6 +84,7 @@ Rails.application.routes.draw do
         resources :clients, only: [] do
           get :summary, on: :member
           get :whatsapp_groups, on: :member
+          patch :whatsapp_groups, on: :member, action: :select_whatsapp_groups, as: :select_whatsapp_groups
           patch "whatsapp_groups/:group_id", on: :member, action: :update_whatsapp_group, as: :update_whatsapp_group
         end
       end

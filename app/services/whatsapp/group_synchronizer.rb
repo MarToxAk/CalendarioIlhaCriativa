@@ -44,7 +44,13 @@ module Whatsapp
       WhatsappInstance.where(instance_name: @instance.instance_name).find_each do |sib|
         rows = Array(raw).filter_map { |g| row_for(g, batch_started_at, sib) }
 
-        WhatsappGroup.upsert_all(rows, unique_by: %i[whatsapp_instance_id remote_jid]) if rows.any?
+        # Fase 34 (D-10): `update_only` limita o UPDATE do conflito as colunas do cache da Evolution,
+        # entao `selected` nunca e sobrescrito (nem na reativacao de um grupo que tinha sumido); o
+        # `selected: false` de row_for so vale no INSERT de um grupo novo, que chega desmarcado.
+        if rows.any?
+          WhatsappGroup.upsert_all(rows, unique_by: %i[whatsapp_instance_id remote_jid],
+                                         update_only: %i[subject announce active synced_at])
+        end
 
         # GRUPO-05: escopado pela associação de CADA irmã (nunca toca outra
         # instância), "<" estrito, updated_at explícito (update_all não
@@ -93,7 +99,9 @@ module Whatsapp
         subject:    g["subject"].presence,
         announce:   g["announce"] == true,
         active:     true,
-        synced_at:  ts
+        synced_at:  ts,
+        # Fase 34 (D-10): so o INSERT usa este valor (ver update_only no upsert_all).
+        selected:   false
       }
     end
   end
