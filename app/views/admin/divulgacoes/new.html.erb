@@ -117,7 +117,7 @@
         </div>
       </div>
 
-      <% submit_disabled = !@instance.connected? || @client.whatsapp_instance.whatsapp_groups.where(active: true).none? %>
+      <% submit_disabled = !@instance.connected? || @client.whatsapp_instance.whatsapp_groups.available_for_divulgacao.none? %>
       <%= f.submit "Agendar divulgação",
             disabled: submit_disabled,
             data: { turbo_submits_with: "Agendando…" },

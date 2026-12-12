@@ -138,6 +138,46 @@ class Admin::DivulgacoesControllerTest < ActionDispatch::IntegrationTest
     assert_match "Seleção inválida", flash[:alert]
   end
 
+  test "grupo DESMARCADO (selected false) do proprio cliente -- re-render :new, zero linhas, zero jobs, flash Selecao invalida" do
+    desmarcado = @instance.whatsapp_groups.create!(remote_jid: "desmarcado@g.us", subject: "Grupo Desmarcado", active: true, selected: false, synced_at: Time.current)
+
+    assert_no_difference [ "Divulgacao.count", "DivulgacaoGrupo.count" ] do
+      assert_no_enqueued_jobs do
+        post admin_client_divulgacoes_path(@client), params: {
+          divulgacao: { arte_id: @arte.id, whatsapp_group_ids: [ @g1.id, desmarcado.id ], scheduled_for: future_param }
+        }
+      end
+    end
+
+    assert_response :unprocessable_entity
+    assert_match "Seleção inválida", flash[:alert]
+    assert_match "não está liberado para divulgação", flash[:alert]
+  end
+
+  test "GET new lista só grupos ativos e escolhidos" do
+    @instance.whatsapp_groups.create!(remote_jid: "fora@g.us", subject: "Grupo Fora", active: true, selected: false, synced_at: Time.current)
+
+    get new_admin_client_divulgacao_path(@client)
+
+    assert_response :success
+    assert_includes response.body, "Grupo Um"
+    assert_includes response.body, "Grupo Dois"
+    assert_not_includes response.body, "Grupo Fora"
+    assert_equal 2, response.body.scan('name="divulgacao[whatsapp_group_ids][]"').size
+  end
+
+  test "GET new com grupos ativos todos desmarcados mostra o estado vazio com link e submit desabilitado" do
+    @instance.whatsapp_groups.update_all(selected: false)
+
+    get new_admin_client_divulgacao_path(@client)
+
+    assert_response :success
+    assert_includes response.body, "Nenhum grupo escolhido para divulgação."
+    assert_select "a[href=?]", admin_client_whatsapp_groups_path(@client), text: "Escolher grupos"
+    assert_select "input[type=submit][value='Agendar divulgação'][disabled]"
+    assert_equal 0, response.body.scan('name="divulgacao[whatsapp_group_ids][]"').size
+  end
+
   test "nenhum grupo marcado (chave ausente) -- re-render :new, zero linhas, mensagem selecione ao menos um grupo" do
     assert_no_difference "Divulgacao.count" do
       post admin_client_divulgacoes_path(@client), params: {

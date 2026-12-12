@@ -3,15 +3,23 @@
 <%# NUNCA recebe ivars do controller (@client/@instance/@pagy) — só local_assigns, para a %>
 <%# fase 28 embutir isto num form de Divulgacao sem acoplamento ao %>
 <%# Admin::WhatsappGroupsController. Invariante (GRUPO-03/SC5): o option set é SEMPRE %>
-<%# client.whatsapp_instance.whatsapp_groups.where(active: true), resolvido AQUI DENTRO — %>
-<%# NUNCA WhatsappGroup.where/.find, NUNCA a coleção pronta vinda de fora. %>
+<%# client.whatsapp_instance.whatsapp_groups.available_for_divulgacao (grupos ativos E escolhidos %>
+<%# para divulgação, fase 34 D-12), resolvido AQUI DENTRO — NUNCA WhatsappGroup.where/.find, %>
+<%# NUNCA a coleção pronta vinda de fora. %>
 <% selected_ids = local_assigns.fetch(:selected_ids, []) %>
 <% field_name = local_assigns.fetch(:field_name, nil) %>
-<% active_groups = local_assigns[:groups] || client.whatsapp_instance&.whatsapp_groups&.where(active: true)
+<% eligible_groups = local_assigns[:groups] || client.whatsapp_instance&.whatsapp_groups&.available_for_divulgacao
      &.order(Arel.sql("subject ASC NULLS LAST"))&.order(:remote_jid) %>
 
-<% if active_groups.blank? %>
-  <p class="text-sm text-slate-500">Nenhum grupo ativo para selecionar. Sincronize os grupos deste cliente primeiro.</p>
+<% if eligible_groups.blank? %>
+  <% if client.whatsapp_instance&.whatsapp_groups&.active_groups&.exists? %>
+    <p class="text-sm text-slate-500">
+      Nenhum grupo escolhido para divulgação.
+      <%= link_to "Escolher grupos", admin_client_whatsapp_groups_path(client), class: "text-[#0F7949] hover:underline font-medium" %>
+    </p>
+  <% else %>
+    <p class="text-sm text-slate-500">Nenhum grupo ativo para selecionar. Sincronize os grupos deste cliente primeiro.</p>
+  <% end %>
 <% else %>
   <fieldset>
     <legend class="sr-only">Grupos deste número</legend>
@@ -22,15 +30,15 @@
           <input type="checkbox"
                  data-picker-select-all
                  class="h-4 w-4 rounded border-gray-300 text-[#0F7949] focus:ring-2 focus:ring-[#0F7949]/20">
-          <span class="sr-only">Selecionar todos os grupos ativos</span>
+          <span class="sr-only">Selecionar todos os grupos disponíveis</span>
         </label>
         <span class="text-xs font-medium text-slate-500" data-picker-counter>
-          0 de <%= active_groups.size %> grupos selecionados
+          0 de <%= eligible_groups.size %> grupos disponíveis
         </span>
       </div>
     <% end %>
 
-    <% active_groups.each do |g| %>
+    <% eligible_groups.each do |g| %>
       <%= render "admin/whatsapp_groups/group_row", group: g, field_name: field_name, selected_ids: selected_ids %>
     <% end %>
   </fieldset>

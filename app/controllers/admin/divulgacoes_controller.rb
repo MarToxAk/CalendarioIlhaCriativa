@@ -102,7 +102,7 @@ class Admin::DivulgacoesController < Admin::BaseController
 
     arte   = @client.artes.find(divulgacao_params[:arte_id])
     gids   = Array(divulgacao_params[:whatsapp_group_ids]).map(&:to_i).uniq.reject(&:zero?)
-    groups = scoped_active_groups.find(gids)
+    groups = scoped_eligible_groups.find(gids)
 
     @divulgacao = @client.divulgacoes.new(
       arte:          arte,
@@ -141,7 +141,7 @@ class Admin::DivulgacoesController < Admin::BaseController
       scheduled_for: divulgacao_params[:scheduled_for]
     )
     resolved_gids = Array(divulgacao_params[:whatsapp_group_ids]).map(&:to_i).uniq.reject(&:zero?)
-    scoped_active_groups.where(id: resolved_gids).each do |g|
+    scoped_eligible_groups.where(id: resolved_gids).each do |g|
       @divulgacao.divulgacao_grupos.build(
         whatsapp_group: g,
         group_name:     g.display_name,
@@ -149,7 +149,7 @@ class Admin::DivulgacoesController < Admin::BaseController
       )
     end
     load_form_collections
-    flash.now[:alert] = "Seleção inválida: uma arte ou um grupo escolhido não pertence a este cliente ou foi desativado. Revise a seleção e tente de novo."
+    flash.now[:alert] = "Seleção inválida: uma arte ou um grupo escolhido não pertence a este cliente, foi desativado ou não está liberado para divulgação. Revise a seleção e tente de novo."
     render :new, status: :unprocessable_entity
   end
 
@@ -173,10 +173,11 @@ class Admin::DivulgacoesController < Admin::BaseController
   def set_divulgacao = @divulgacao = @client.divulgacoes.find(params[:id])
 
   # Invariante SEG-01: o option set e SEMPRE re-resolvido pela associacao do
-  # cliente — nunca WhatsappGroup.find/.where cru. Cliente sem instancia degrada
-  # para WhatsappGroup.none (e qualquer id submetido -> RecordNotFound).
-  def scoped_active_groups
-    @client.whatsapp_instance&.whatsapp_groups&.where(active: true) || WhatsappGroup.none
+  # cliente — nunca WhatsappGroup.find/.where cru. Fase 34 (D-12): so grupos ativos E
+  # escolhidos para divulgacao (WhatsappGroup.available_for_divulgacao). Cliente sem
+  # instancia degrada para WhatsappGroup.none (e qualquer id submetido -> RecordNotFound).
+  def scoped_eligible_groups
+    @client.whatsapp_instance&.whatsapp_groups&.available_for_divulgacao || WhatsappGroup.none
   end
 
   def load_form_collections

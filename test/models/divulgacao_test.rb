@@ -277,6 +277,42 @@ class DivulgacaoTest < ActiveSupport::TestCase
     assert streams.all? { |s| s["action"] == "replace" }
   end
 
+  # --- backstop D-12 (fase 34): grupo ativo E escolhido ---------------------
+
+  test "grupo desmarcado (selected false) e recusado na criacao com a mensagem do backstop" do
+    @group.update!(selected: false)
+    d = divulgacao_para(arte_com_arquivo)
+
+    assert_not d.valid?
+    assert_includes d.errors[:base], "Um ou mais grupos não estão ativos ou não foram escolhidos para divulgação. Revise os grupos do cliente."
+  end
+
+  test "grupo inativo e recusado na criacao com a mensagem do backstop" do
+    @group.update!(active: false)
+    d = divulgacao_para(arte_com_arquivo)
+
+    assert_not d.valid?
+    assert_includes d.errors[:base], "Um ou mais grupos não estão ativos ou não foram escolhidos para divulgação. Revise os grupos do cliente."
+  end
+
+  test "um grupo desmarcado entre varios invalida a divulgacao inteira" do
+    outro = @instance.whatsapp_groups.create!(remote_jid: "gm2@g.us", subject: "Outro", active: true, selected: false, synced_at: Time.current)
+    d = divulgacao_para(arte_com_arquivo, grupos: [ @group, outro ])
+
+    assert_not d.valid?
+    assert_equal 1, d.errors[:base].count { |m| m.start_with?("Um ou mais grupos não estão ativos") }
+  end
+
+  test "desmarcar o grupo depois do agendamento nao impede cancelar (validacao so na criacao)" do
+    d = @client.divulgacoes.create!(arte: arte_com_arquivo, scheduled_for: 3.days.from_now, divulgacao_grupos: [ grupo_dg ])
+    @group.update!(selected: false)
+
+    assert d.cancelar!
+    assert_equal "cancelada", d.reload.status
+  end
+
+  # --- broadcast ------------------------------------------------------------
+
   test "update sem mudar status nao dispara broadcast (ACOMP-01)" do
     d = @client.divulgacoes.create!(
       arte: arte_com_arquivo, scheduled_for: 3.days.from_now,
