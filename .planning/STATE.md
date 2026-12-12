@@ -6,17 +6,17 @@ current_phase: 33
 current_phase_name: Upload de arquivo pela API de IA
 current_plan: 2
 status: verifying
-stopped_at: Completed 33-02-PLAN.md
-last_updated: "2026-11-08T15:45:36.723Z"
+stopped_at: Completed 34-01-PLAN.md
+last_updated: "2026-12-12T16:41:30.871Z"
 last_activity: 2026-11-08
 last_activity_desc: Phase 33 execution started
-state_head: e4f71c93003102d12812b9b3821d8a2745c7bc91
+state_head: b7a9ba5e1409c1321278790fc9cbebe7689c27b4
 progress:
-  total_phases: 9
+  total_phases: 10
   completed_phases: 2
-  total_plans: 32
-  completed_plans: 32
-  percent: 22
+  total_plans: 36
+  completed_plans: 33
+  percent: 20
 ---
 
 # Project State
@@ -239,6 +239,7 @@ Phase 30: Acompanhamento ao Vivo + Hardening — Not started
 | Phase 32 P04 | 10 min | 2 tasks | 1 files |
 | Phase 33 P01 | 25 min | 3 tasks | 2 files |
 | Phase 33 P02 | 12 min | 2 tasks | 1 files |
+| Phase 34 P01 | 35min | 3 tasks | 13 files |
 
 ## Decisions
 
@@ -300,6 +301,7 @@ Phase 30: Acompanhamento ao Vivo + Hardening — Not started
 - [Phase 33]: Compensacao 503 storage_unavailable entra na fase 33 (rescue confinado a save!, arte orfa removida) — Active Storage envia em after_commit; sem compensacao o retry da IA duplicaria artes (WR-04 fase 32)
 - [Phase 33]: Guard 400 para media_file que nao e ActionDispatch::Http::UploadedFile (T-33-01) — String atribuida ao anexo e tratada como signed blob id: 500 ou reaproveitamento de blob alheio
 - [Phase 33]: 33-02: a documentacao da API de IA nao cita expiracao da media_url nem limite de body do proxy (ambos nao verificados); proxy/S3 real ficam como human-check de fim de fase
+- [Phase 34]: 34-01: regra D-02 (volta para pending) no model Arte e chamada so pelo PATCH da IA; UI admin nao a adota
 
 ## Quick Tasks Completed
 
@@ -316,8 +318,8 @@ Phase 30: Acompanhamento ao Vivo + Hardening — Not started
 
 ## Session
 
-**Last session:** 2026-11-08T15:45:35.586Z
-**Stopped at:** Completed 33-02-PLAN.md
+**Last session:** 2026-12-12T16:41:29.548Z
+**Stopped at:** Completed 34-01-PLAN.md
 **Resume file:** None
 
 ### Blockers
