@@ -157,32 +157,39 @@ class Api::V1::Ai::ArtesController < Api::V1::Ai::BaseController
     returned = false
     uploaded_blob = nil
     begin
-      # with_lock recarrega a linha (FOR UPDATE): atribuir só depois dele. Sem return dentro do
-      # bloco (no Rails 7.1+ ele faria commit).
-      arte.with_lock do
+      # WR-05 (34-REVIEW): o trabalho lento com o arquivo (ler o corpo para o checksum e enviar até
+      # 50 MB ao storage) roda ANTES do lock. Segurar o FOR UPDATE da arte durante o upload travaria
+      # a tela de aprovação do cliente (Client::ResponsesController, ApprovalResponses#create e
+      # mark_revised usam o mesmo lock) e uma conexão do pool por causa de um S3 lento.
+      blob = upload && build_blob(arte, upload)
+      if blob
+        # Atalho barato: arte já bloqueada não precisa de upload. A checagem que vale é a de dentro
+        # do lock (uma divulgação pode ser criada durante o upload).
         raise EditBlocked, EDIT_BLOCKED_DETAIL if arte.locked_by_divulgacao?
 
-        arte.assign_attributes(attrs)
-        blob = swap_media(arte, upload, attrs)
-        returned = arte.return_to_pending_if_content_changed
-        # Valida (tipo, tamanho, arquivo OU link) ANTES de enviar qualquer byte ao storage.
+        # Valida (tipo, tamanho, arquivo OU link) ANTES de enviar qualquer byte ao storage. O
+        # blob já tem content_type e byte_size depois do build_after_unfurling.
+        assign_edit(arte, attrs, blob)
         arte.validate!
+        arte.reload # volta ao estado do banco: o with_lock recusa registro com mudanças não salvas
 
         # O Active Storage só envia o arquivo em after_commit; se o storage falhasse ali, a arte
         # ficaria apontando para um blob sem arquivo e o antigo já estaria em purge (34-RESEARCH,
         # achado 3). Por isso o upload vem antes do save: falhou, nada foi gravado.
-        if blob
-          begin
-            blob.upload_without_unfurling(upload.open)
-          rescue StandardError => e
-            raise unless storage_failure?(e)
+        upload_blob(arte, blob, upload)
+        uploaded_blob = blob
+      end
 
-            Rails.logger.error("[ai/artes#update] falha ao gravar arquivo da arte ##{arte.id}: #{e.class} - #{e.message}")
-            raise MediaStorageUnavailable
-          end
-          uploaded_blob = blob
-        end
+      # with_lock recarrega a linha (FOR UPDATE): atribuir só depois dele. Dentro ficam só a checagem
+      # de divulgação, a atribuição, a validação e o save!, sem I/O de storage. Sem return dentro do
+      # bloco (no Rails 7.1+ ele faria commit). Se o lock levantar, o rescue abaixo apaga o arquivo
+      # já enviado (discard_uploaded_blob), pois o blob nunca chegou ao banco.
+      arte.with_lock do
+        raise EditBlocked, EDIT_BLOCKED_DETAIL if arte.locked_by_divulgacao?
 
+        assign_edit(arte, attrs, blob)
+        returned = arte.return_to_pending_if_content_changed
+        arte.validate!
         arte.save!
       end
     rescue StandardError
@@ -243,21 +250,42 @@ class Api::V1::Ai::ArtesController < Api::V1::Ai::BaseController
     false
   end
 
+  # Blob novo a partir do upload multipart: lê o arquivo para o checksum e identifica o tipo, mas não
+  # grava no banco nem envia ao storage.
+  def build_blob(arte, upload)
+    ActiveStorage::Blob.build_after_unfurling(
+      io: upload.open, filename: upload.original_filename, content_type: upload.content_type, record: arte
+    )
+  end
+
+  # Envia os bytes do blob ao storage (fora de qualquer lock). Falha de storage vira 503; nesse ponto
+  # nada foi gravado no banco.
+  def upload_blob(arte, blob, upload)
+    blob.upload_without_unfurling(upload.open)
+  rescue StandardError => e
+    raise unless storage_failure?(e)
+
+    Rails.logger.error("[ai/artes#update] falha ao gravar arquivo da arte ##{arte.id}: #{e.class} - #{e.message}")
+    raise MediaStorageUnavailable
+  end
+
+  # Aplica a edição em memória (campos + troca de mídia). Chamada duas vezes: na pré-validação, antes
+  # do upload, e de novo dentro do lock, depois do reload da linha.
+  def assign_edit(arte, attrs, blob)
+    arte.assign_attributes(attrs)
+    swap_media(arte, blob, attrs)
+  end
+
   # D-01/D-04: troca arquivo por arquivo, link por arquivo ou arquivo por link, sem chamada
-  # manual de purga (o Active Storage purga o blob antigo depois do commit). Devolve o blob
-  # novo, ainda não gravado nem enviado, ou nil quando não há upload.
-  def swap_media(arte, upload, attrs)
-    if upload
-      blob = ActiveStorage::Blob.build_after_unfurling(
-        io: upload.open, filename: upload.original_filename, content_type: upload.content_type, record: arte
-      )
+  # manual de purga (o Active Storage purga o blob antigo depois do commit). `blob` é o blob novo,
+  # ainda não gravado, ou nil quando não há upload.
+  def swap_media(arte, blob, attrs)
+    if blob
       arte.media_file = blob
       # Troca de link por arquivo; se o corpo trouxe um link junto, o model responde 422.
       arte.external_url = nil unless attrs[:external_url].present?
-      blob
     elsif attrs[:external_url].present? && arte.media_file.attached?
       arte.media_file = nil
-      nil
     end
   end
 

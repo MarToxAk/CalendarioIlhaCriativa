@@ -798,6 +798,113 @@ class Api::V1::Ai::ArtesControllerTest < ActionDispatch::IntegrationTest
     assert_equal blob_antigo_id, arte.media_file.blob.id
   end
 
+  # --- WR-05 do 34-REVIEW: upload ao storage fora do lock da arte ---------------------------
+
+  test "PATCH multipart envia o arquivo ao storage ANTES de abrir a transacao com FOR UPDATE (WR-05)" do
+    arte = build_arte_with_file!(status: :approved, caption: "Original")
+    base = Arte.connection.open_transactions
+    service = ActiveStorage::Blob.service
+    original = service.method(:upload)
+    transacoes_no_upload = []
+    espiao = lambda do |*args, **opts|
+      transacoes_no_upload << Arte.connection.open_transactions
+      original.call(*args, **opts)
+    end
+
+    service.stub(:upload, espiao) do
+      patch "/api/v1/ai/artes/#{arte.id}",
+            params:  { caption: "Nova legenda", media_file: fixture_file_upload("sample.jpg", "image/jpeg") },
+            headers: @multipart_headers
+    end
+
+    assert_equal 200, response.status
+    assert_equal [ base ], transacoes_no_upload,
+                 "o upload nao pode rodar dentro do with_lock (transacao aberta durante o envio ao storage)"
+    assert_equal "pending", response.parsed_body.dig("data", "status")
+    assert_equal "Nova legenda", arte.reload.caption
+  end
+
+  test "PATCH multipart com arquivo invalido recusa antes de qualquer byte chegar ao storage (WR-05)" do
+    arte = build_arte_with_file!(status: :approved)
+    chamadas = 0
+    service = ActiveStorage::Blob.service
+    original = service.method(:upload)
+    espiao = lambda do |*args, **opts|
+      chamadas += 1
+      original.call(*args, **opts)
+    end
+    pdf = Tempfile.new([ "disfarce", ".jpg" ], binmode: true)
+    begin
+      pdf.write("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n")
+      pdf.flush
+
+      service.stub(:upload, espiao) do
+        patch "/api/v1/ai/artes/#{arte.id}",
+              params:  { media_file: Rack::Test::UploadedFile.new(pdf.path, "image/jpeg") },
+              headers: @multipart_headers
+      end
+    ensure
+      pdf.close!
+    end
+
+    assert_equal 422, response.status
+    assert_equal "media_file", response.parsed_body.dig("errors", 0, "field")
+    assert_equal 0, chamadas, "validou so depois de enviar ao storage"
+  end
+
+  test "PATCH multipart em arte com divulgacao agendada recusa sem enviar nada ao storage (WR-05)" do
+    arte = build_arte_with_file!(status: :approved, caption: "Original")
+    make_divulgacao!(arte)
+    chamadas = 0
+    service = ActiveStorage::Blob.service
+    original = service.method(:upload)
+    espiao = lambda do |*args, **opts|
+      chamadas += 1
+      original.call(*args, **opts)
+    end
+
+    service.stub(:upload, espiao) do
+      patch "/api/v1/ai/artes/#{arte.id}",
+            params:  { media_file: fixture_file_upload("sample.jpg", "image/jpeg") },
+            headers: @multipart_headers
+    end
+
+    assert_equal 422, response.status
+    assert_equal "base", response.parsed_body.dig("errors", 0, "field")
+    assert_equal 0, chamadas
+  end
+
+  test "PATCH multipart: divulgacao criada durante o upload da 422 dentro do lock e apaga o arquivo orfao (WR-05)" do
+    arte = build_arte_with_file!(status: :approved, caption: "Original")
+    blob_antigo_id = arte.media_file.blob.id
+    service = ActiveStorage::Blob.service
+    original = service.method(:upload)
+    chaves = []
+    # Durante o upload (fora do lock) outra porta agenda uma divulgacao da arte.
+    espiao = lambda do |*args, **opts|
+      chaves << args.first
+      original.call(*args, **opts)
+      make_divulgacao!(arte)
+    end
+
+    service.stub(:upload, espiao) do
+      assert_no_difference [ "ActiveStorage::Blob.count", "ActiveStorage::Attachment.count" ] do
+        patch "/api/v1/ai/artes/#{arte.id}",
+              params:  { caption: "Mudou", media_file: fixture_file_upload("sample.jpg", "image/jpeg") },
+              headers: @multipart_headers
+      end
+    end
+
+    assert_equal 422, response.status
+    assert_equal "base", response.parsed_body.dig("errors", 0, "field")
+    assert_equal 1, chaves.size
+    assert_not service.exist?(chaves.first), "o arquivo enviado antes do lock precisa ser apagado quando o lock recusa"
+    arte.reload
+    assert_equal "Original", arte.caption
+    assert arte.approved?
+    assert_equal blob_antigo_id, arte.media_file.blob.id
+  end
+
   test "PATCH em arte com divulgação agendada retorna 422 e cancelar libera a edição (D-03)" do
     arte = build_arte_with_file!(status: :approved, caption: "Original")
     divulgacao = make_divulgacao!(arte)
