@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_08_31_185638) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_12_150000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -49,6 +49,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_08_31_185638) do
     t.integer "decision", null: false
     t.datetime "responded_at"
     t.datetime "updated_at", null: false
+    t.integer "source", default: 0, null: false
     t.index ["arte_id"], name: "index_approval_responses_on_arte_id"
     t.index ["decision"], name: "index_approval_responses_on_decision"
   end
@@ -251,7 +252,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_08_31_185638) do
   end
 
   create_table "users", force: :cascade do |t|
-    t.string "agency_name", default: "Ilha Criativa", null: false
+    t.string "agency_name", default: "Calendário de Divulgações", null: false
     t.datetime "created_at", null: false
     t.string "email_address", null: false
     t.string "password_digest", null: false
@@ -268,6 +269,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_08_31_185638) do
     t.datetime "synced_at"
     t.datetime "updated_at", null: false
     t.bigint "whatsapp_instance_id", null: false
+    t.boolean "selected", default: true, null: false
     t.index ["whatsapp_instance_id", "active"], name: "index_whatsapp_groups_on_whatsapp_instance_id_and_active"
     t.index ["whatsapp_instance_id", "remote_jid"], name: "index_whatsapp_groups_on_whatsapp_instance_id_and_remote_jid", unique: true
     t.index ["whatsapp_instance_id"], name: "index_whatsapp_groups_on_whatsapp_instance_id"

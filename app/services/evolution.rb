@@ -67,8 +67,8 @@ module Evolution
   # API 2.3.7 faz uma chamada profilePicture(group.id) por grupo, DENTRO do
   # loop do servidor (.planning/research/FEATURES.md:243), então o tempo de
   # resposta escala com o número de grupos da instância. Medido empiricamente
-  # nesta sessão de correção contra a instância real de produção
-  # `livia_client_31` (64 grupos): com READ_TIMEOUT_FAST (15s) a chamada
+  # nesta sessão de correção contra uma instância real de produção
+  # (64 grupos): com READ_TIMEOUT_FAST (15s) a chamada
   # estourava em Net::ReadTimeout; repetindo com 90s o host respondeu em
   # ~40s. 60s dá margem folgada sem se aproximar do teto de ~100s do
   # Cloudflare já documentado no cabeçalho deste arquivo.

@@ -1,4 +1,4 @@
-<% content_for(:title) { "#{@arte.platform.capitalize} · #{I18n.l(@arte.scheduled_on, format: '%d/%m/%Y')} — Ilha Criativa" } %>
+<% content_for(:title) { "#{@arte.platform.capitalize} · #{I18n.l(@arte.scheduled_on, format: '%d/%m/%Y')} — Calendário de Divulgações" } %>
 
 <div class="max-w-2xl mx-auto">
   <%= link_to client_root_path(token: @client.access_token),

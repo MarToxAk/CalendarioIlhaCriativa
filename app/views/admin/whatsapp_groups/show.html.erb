@@ -1,6 +1,7 @@
 <%# Locals: @client, @group — vindos de Admin::WhatsappGroupsController#show %>
 <%# @group SEMPRE resolvido via @client.whatsapp_instance.whatsapp_groups.find (set_group). %>
-<%# Sem ações — a fase 27 não muta grupos, só prova o escopo (GRUPO-03/SC5). %>
+<%# Sem ações — a página não muta nada (a escolha de divulgação é feita na lista de grupos, fase 34); %>
+<%# só prova o escopo (GRUPO-03/SC5). %>
 <% content_for(:page_title) { @group.display_name } %>
 
 <h1 class="text-2xl font-semibold text-slate-900 mb-6"><%= @group.display_name %></h1>
@@ -19,6 +20,21 @@
         <% else %>
           <span class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium border bg-slate-100 text-slate-600 border-slate-200">
             <span aria-hidden="true">●</span> Inativo
+          </span>
+        <% end %>
+      </dd>
+    </div>
+
+    <div class="flex items-center gap-4">
+      <dt class="text-sm font-medium text-slate-500 w-36">Divulgações</dt>
+      <dd>
+        <% if @group.selected? %>
+          <span class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium border bg-[#F0FDF4] text-[#14A958] border-[#14A958]/20">
+            <span aria-hidden="true">●</span> Escolhido para divulgações
+          </span>
+        <% else %>
+          <span class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium border bg-slate-100 text-slate-600 border-slate-200">
+            <span aria-hidden="true">●</span> Fora das divulgações
           </span>
         <% end %>
       </dd>

@@ -24,6 +24,7 @@
 - [ ] **Phase 29: Motor de Envio** - Disparo agendado grupo a grupo com intervalo aleatório, idempotência à prova de retry/deploy, revalidação de aprovação e conexão, e cancelamento respeitado
 - [ ] **Phase 30: Acompanhamento ao Vivo + Hardening** - Progresso do disparo ao vivo, reenvio manual por grupo, histórico por cliente, testes negativos cross-client e retenção de jobs falhados
 - [ ] **Phase 33: Upload de arquivo pela API de IA** - A IA envia o arquivo da arte (multipart) pela API para a arte entrar em aprovação já divulgável
+- [x] **Phase 34: Edição completa pela API de IA** (implementada; verificação humana adiada)
 
 <details>
 <summary>✅ v1.0 MVP (Fases 1–6 + 2.1 + 3.1) — SHIPPED 2026-05-27</summary>
@@ -395,6 +396,19 @@ real como estão — nenhuma regra de negócio nova, isolamento SEG-01..04 prese
 Plans:
 - [x] 33-01-PLAN.md — POST /api/v1/ai/artes aceita media_file multipart (tracer, guard 400, compensação 503 storage_unavailable) + testes de integração
 - [x] 33-02-PLAN.md — docs/api-ia.md (upload, 503, limites) + gate final (rubocop, brakeman, suítes, escopo do diff) + human-check do proxy/S3
+
+### Phase 34: Edição completa pela API de IA
+
+**Goal:** A IA edita e aprova tudo pela API: altera a legenda da arte e troca a imagem (a arte volta para aprovação), aprova/reprova/reaprova, gerencia divulgações e sincroniza grupos do WhatsApp listando os da Evolution para o usuário (ou a IA) escolher quais entram. Reaproveita os endpoints das fases 32 e 33.
+**Requirements**: TBD
+**Depends on:** Phase 33
+**Plans:** 4/4 plans executed
+
+Plans:
+- [x] 34-01-PLAN.md — Edição e aprovação de arte pela IA: PATCH/GET /artes/:id (volta para pending, troca de mídia com upload antes do save, bloqueio por divulgação ativa), approval_responses com source ai, mark_revised e filtro status
+- [x] 34-02-PLAN.md — Escolha de grupos na API: coluna selected (default true), PATCH unitário e em lote, filtro selected no GET, POST /divulgacoes só com grupos escolhidos, sync traz novos desmarcados (update_only)
+- [x] 34-03-PLAN.md — Sync de grupos pela IA (serviço compartilhado com o admin, 202/409/422/503, meta.sync) + UI admin de escolha + divulgações do admin só com grupos escolhidos e backstop no model
+- [x] 34-04-PLAN.md — docs/api-ia.md final (reagendar = cancelar + criar), teste de sincronia com piso 17, isolamento cross-client da seleção, gate final e human-checks
 
 ---
 

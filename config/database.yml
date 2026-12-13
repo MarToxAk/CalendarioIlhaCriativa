@@ -24,6 +24,8 @@ default: &default
   port: <%= ENV.fetch("POSTGRES_PORT", 5432) %>
 
 
+# Nomes fisicos legados mantidos de proposito (development e test): renomear faria o Rails
+# procurar um banco que nao existe na maquina local. Ver README, secao Rebranding.
 development:
   <<: *default
   database: calendario_livia_development
@@ -61,21 +63,29 @@ test:
 # Read https://guides.rubyonrails.org/configuring.html#configuring-a-database
 # for a full overview on how database connection configuration can be specified.
 #
+#
+# Producao: nome base do banco, usuario e senha vem de ENV, com default no nome LEGADO — um
+# redeploy sem variavel nova continua no mesmo banco. Atencao: POSTGRES_DB / POSTGRES_USER do
+# container postgres so valem no initdb (volume vazio); em volume existente, mudar o valor NAO
+# renomeia o banco — ver README, secao Rebranding, para a migracao.
+<% production_db_name = ENV["POSTGRES_DB"].presence || "calendario_livia_production" %>
 production:
   primary: &primary_production
     <<: *default
-    database: calendario_livia_production
-    username: calendario_livia
-    password: <%= ENV["CALENDARIO_LIVIA_DATABASE_PASSWORD"] %>
+    database: <%= production_db_name %>
+    username: <%= ENV["POSTGRES_USER"].presence || "calendario_livia" %>
+    # CALENDARIO_LIVIA_DATABASE_PASSWORD: legado, aceito para deploys que ainda so definem a
+    # antiga; remover quando nenhum deploy depender dela.
+    password: <%= ENV["CALENDARIO_DIVULGACOES_DATABASE_PASSWORD"].presence || ENV["CALENDARIO_LIVIA_DATABASE_PASSWORD"] %>
   cache:
     <<: *primary_production
-    database: calendario_livia_production_cache
+    database: <%= production_db_name %>_cache
     migrations_paths: db/cache_migrate
   queue:
     <<: *primary_production
-    database: calendario_livia_production_queue
+    database: <%= production_db_name %>_queue
     migrations_paths: db/queue_migrate
   cable:
     <<: *primary_production
-    database: calendario_livia_production_cable
+    database: <%= production_db_name %>_cable
     migrations_paths: db/cable_migrate

@@ -213,6 +213,71 @@ class Api::V1::Ai::DivulgacoesControllerTest < ActionDispatch::IntegrationTest
     assert_not_found valid_body(whatsapp_group_ids: [ @g1.id, @g_inativo.id ])
   end
 
+  test "POST create com grupo nao escolhido (selected false) retorna 404 generico e nada e gravado" do
+    @g2.update_column(:selected, false)
+    assert_not_found valid_body(whatsapp_group_ids: [ @g1.id, @g2.id ])
+  end
+
+  test "ponta a ponta: PATCH selected false pela API e depois POST /divulgacoes com o mesmo grupo e 404" do
+    patch "/api/v1/ai/clients/#{@client.id}/whatsapp_groups/#{@g2.id}",
+          params: { selected: false }.to_json, headers: @auth_headers
+    assert_equal 200, response.status
+    assert_equal false, response.parsed_body.dig("data", "selected")
+
+    assert_not_found valid_body(whatsapp_group_ids: [ @g1.id, @g2.id ])
+
+    # Um grupo ainda escolhido continua agendavel.
+    assert_difference "Divulgacao.count", 1 do
+      post_divulgacao(valid_body(whatsapp_group_ids: [ @g1.id ]))
+    end
+    assert_equal 201, response.status
+  end
+
+  # --- corrida PATCH da arte x criacao (WR-01 do 34-REVIEW) -------------------------
+
+  test "POST create trava a arte e recarrega o status: PATCH que devolve a arte a pending entre a busca e o save da 422" do
+    # Simula o PATCH concorrente: logo depois da busca da arte (que a viu approved) e antes do lock,
+    # outro processo troca a legenda e grava pending. Sem o lock!+reload, a validacao leria a arte
+    # approved ja carregada e responderia 201 com divulgacao agendada sobre arte pending.
+    editou = false
+    assinatura = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+      next if editou || payload[:sql] !~ /FROM "artes" WHERE "artes"."client_id" = .* "artes"."id" = /
+      editou = true
+      Arte.where(id: @arte.id).update_all(status: Arte.statuses.fetch("pending"), caption: "Legenda nova nao aprovada")
+    end
+
+    begin
+      assert_rejected_without_effects(valid_body)
+    ensure
+      ActiveSupport::Notifications.unsubscribe(assinatura)
+    end
+
+    assert editou, "o hook de corrida nao disparou: a consulta da arte mudou de forma"
+    assert_equal 422, response.status
+    assert_equal "validation_error", response.parsed_body.dig("errors", 0, "code")
+    assert_includes response.parsed_body.dig("errors", 0, "detail"), "não está aprovada"
+    assert_equal 0, @arte.divulgacoes.count
+  end
+
+  test "POST create segura o FOR UPDATE da arte durante a criacao (mesmo lock do PATCH)" do
+    consultas = []
+    assinatura = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+      consultas << payload[:sql] if payload[:sql].include?('FROM "artes"') || payload[:sql].start_with?("INSERT INTO \"divulgacoes\"")
+    end
+
+    begin
+      post_divulgacao(valid_body)
+    ensure
+      ActiveSupport::Notifications.unsubscribe(assinatura)
+    end
+
+    assert_equal 201, response.status
+    lock  = consultas.index { |q| q.include?('FROM "artes"') && q.include?("FOR UPDATE") }
+    grava = consultas.index { |q| q.start_with?('INSERT INTO "divulgacoes"') }
+    assert lock, "a criacao nao travou a linha da arte"
+    assert lock < grava, "o lock da arte precisa vir antes do INSERT da divulgacao"
+  end
+
   # --- GET index (fase 32-02: D-03, D-10..D-13) -------------------------------------
 
   test "GET index sem Bearer retorna 401 unauthorized" do

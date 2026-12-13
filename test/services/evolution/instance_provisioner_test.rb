@@ -49,7 +49,7 @@ class Evolution::InstanceProvisionerTest < ActiveSupport::TestCase
 
   test "#reuse sobre uma linha :unpaired do proprio cliente sobrescreve sem RecordNotUnique e sem I/O" do
     @client_b.create_whatsapp_instance!(
-      instance_name: "livia_client_stale_old",
+      instance_name: "divulgacoes_client_stale_old",
       connection_state: :unpaired
     )
 
@@ -79,7 +79,7 @@ class Evolution::InstanceProvisionerTest < ActiveSupport::TestCase
   # do Evolution::Client de verdade -> mesmo padrao de stub do controller test.
 
   test "#adopt_named com nome presente no fetch_instances persiste linha nova com origin_adopted_existing? e chama set_webhook 1x" do
-    name = "livia_client_named_smoke"
+    name = "divulgacoes_client_named_smoke"
     fake_instance = { "name" => name, "hash" => "adopted-named-token", "id" => "remote-named-1" }
     set_webhook_calls = []
 
@@ -105,7 +105,7 @@ class Evolution::InstanceProvisionerTest < ActiveSupport::TestCase
   end
 
   test "#adopt_named com nome ausente no fetch_instances levanta Evolution::Errors::Permanent e nao cria linha" do
-    name = "livia_client_absent_smoke"
+    name = "divulgacoes_client_absent_smoke"
 
     assert_no_difference "WhatsappInstance.count" do
       Evolution::Client.stub(:fetch_instances, ->(**) { [] }) do
@@ -114,5 +114,39 @@ class Evolution::InstanceProvisionerTest < ActiveSupport::TestCase
         end
       end
     end
+  end
+
+  # --- Rebranding: #call usa evolution_name_for (prefixo novo ou nome legado gravado) ---
+  FAKE_CREATE_RESPONSE = {
+    "instance" => { "instanceId" => "fake-instance-id" },
+    "hash" => "fake-instance-token",
+    "qrcode" => { "base64" => "data:image/png;base64,fake" }
+  }.freeze
+
+  test "#call de cliente sem linha cria a instancia com o prefixo novo" do
+    captured = nil
+    result = Evolution::Client.stub(:create_instance, ->(**kw) { captured = kw; FAKE_CREATE_RESPONSE }) do
+      Evolution::InstanceProvisioner.new(@client_b).call
+    end
+
+    assert_equal "#{WhatsappInstance::INSTANCE_NAME_PREFIX}#{@client_b.id}", captured[:instance_name]
+    assert_equal captured[:instance_name], result.instance.instance_name
+  end
+
+  test "#call de cliente com linha :unpaired legada recria com o nome legado e a linha persistida mantem esse nome" do
+    legacy_name = WhatsappInstance.legacy_evolution_name_for(@client_b)
+    @client_b.create_whatsapp_instance!(instance_name: legacy_name, connection_state: :unpaired)
+
+    captured = nil
+    result = nil
+    assert_no_difference "WhatsappInstance.count" do
+      result = Evolution::Client.stub(:create_instance, ->(**kw) { captured = kw; FAKE_CREATE_RESPONSE }) do
+        Evolution::InstanceProvisioner.new(@client_b).call
+      end
+    end
+
+    assert_equal legacy_name, captured[:instance_name]
+    assert_equal legacy_name, result.instance.instance_name
+    assert_equal legacy_name, @client_b.reload.whatsapp_instance.instance_name
   end
 end

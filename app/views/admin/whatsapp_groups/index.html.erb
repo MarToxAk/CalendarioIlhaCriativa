@@ -1,6 +1,8 @@
 <%# Locals: @client, @instance, @active_groups, @inactive_groups, @pagy — vindos de %>
 <%# Admin::WhatsappGroupsController#index. Página nunca chama o Evolution -- lê SOMENTE %>
-<%# o cache local (GRUPO-02/SC2). Cobre todos os estados do 27-UI-SPEC. %>
+<%# o cache local (GRUPO-02/SC2). Cobre todos os estados do 27-UI-SPEC. A partir da fase 34 %>
+<%# (D-12) a página também grava a escolha de divulgação (checkbox por grupo ativo + Salvar %>
+<%# seleção), sempre só no banco local. %>
 <% content_for(:page_title) { "Grupos do WhatsApp" } %>
 
 <h1 class="text-2xl font-semibold text-slate-900 mb-6">Grupos do WhatsApp</h1>
@@ -91,7 +93,7 @@
               class: "inline-flex items-center h-9 px-3 border border-gray-200 rounded-lg text-sm font-medium text-slate-700 bg-white hover:bg-gray-50 transition-colors" %>
       </div>
     <% else %>
-      <%= render "admin/whatsapp_groups/picker", client: @client, groups: @active_groups, selected_ids: [], field_name: nil, pagy: @pagy %>
+      <%= render "admin/whatsapp_groups/selection_form", client: @client, groups: @active_groups, pagy: @pagy %>
 
       <% if @inactive_groups.present? %>
         <div class="mt-6 pt-4 border-t border-gray-100">

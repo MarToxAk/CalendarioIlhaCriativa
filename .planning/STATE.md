@@ -2,21 +2,21 @@
 gsd_state_version: "1.0"
 milestone: v1.7
 milestone_name: WhatsApp Auto-Post + Deploy
-current_phase: 33
-current_phase_name: Upload de arquivo pela API de IA
-current_plan: 2
+current_phase: 34
+current_phase_name: Edição completa pela API de IA
+current_plan: 4
 status: verifying
-stopped_at: Completed 33-02-PLAN.md
-last_updated: "2026-11-08T15:45:36.723Z"
-last_activity: 2026-11-08
-last_activity_desc: Phase 33 execution started
-state_head: e4f71c93003102d12812b9b3821d8a2745c7bc91
+stopped_at: Completed 34-04-PLAN.md
+last_updated: "2026-12-12T16:52:52.920Z"
+last_activity: 2026-12-12
+last_activity_desc: Phase 34 execution complete (4/4 plans) — verification human_needed (deferida)
+state_head: 17165ae9f56f17f83807fad9fcf268e8991736de
 progress:
-  total_phases: 9
+  total_phases: 10
   completed_phases: 2
-  total_plans: 32
-  completed_plans: 32
-  percent: 22
+  total_plans: 36
+  completed_plans: 36
+  percent: 20
 ---
 
 # Project State
@@ -26,7 +26,7 @@ progress:
 See: .planning/PROJECT.md (updated 2026-08-29)
 
 **Core value:** O cliente consegue aprovar ou pedir alteração em cada arte sem precisar de conta — só com o link — e o admin vê tudo num só lugar.
-**Current focus:** Phase 33 — Upload de arquivo pela API de IA
+**Current focus:** Phase 34 — Edição completa pela API de IA
 
 ## Deferred Verification
 
@@ -39,18 +39,19 @@ See: .planning/PROJECT.md (updated 2026-08-29)
 | 31 | verification_deferred_human | /gsd-verify-work 31 |
 | 32 | verification_deferred_human | /gsd-verify-work 32 |
 | 33 | verification_deferred_human | /gsd-verify-work 33 |
+| 34 | verification_deferred_human | /gsd-verify-work 34 |
 
 ## Current Position
 
-Phase: 33 (Upload de arquivo pela API de IA) — EXECUTING
-Current Plan: 2
-Total Plans in Phase: 2
+Phase: 34 (Edição completa pela API de IA) — EXECUTED
+Current Plan: 4
+Total Plans in Phase: 4
 
-Status: Phase complete — ready for verification
+Status: Phase complete — verification human_needed (deferida)
   para o CI; testes não executados localmente)
   Fases 25/26/29/30/31 do milestone v1.7 seguem com verification_deferred_human (ver "Deferred
   Verification" acima) — não bloqueiam a execução da fase 32.
-Last activity: 2026-11-08 — Phase 33 execution started
+Last activity: 2026-12-12 — Phase 34 implementada, review corrigido, verificação human_needed deferida; execution complete (plans 34-01..34-04; gate local verde: 739 runs, 0 failures; CI é a autoridade)
   "Desvincular WhatsApp" (ação #unlink desvincula localmente sem tocar Evolution; linha
   :unpaired = "sem instância"; re-provisão idempotente)
 
@@ -161,6 +162,7 @@ Phase 30: Acompanhamento ao Vivo + Hardening — Not started
 
 ### Roadmap Evolution
 
+- Phase 34 added 2026-12-12: Edição completa pela API de IA (editar legenda/imagem com volta para aprovação, aprovar/reprovar/reaprovar, divulgações, sincronizar grupos escolhendo quais entram)
 - Phase 33 added: Upload de arquivo pela API de IA (multipart em POST /api/v1/ai/artes; docs/api-ia.md precisa ser atualizado junto)
 - Phase 07.1 inserted after Phase 7: Fix: media_source params + destroy feedback + SC3 UI (URGENT)
 - v1.2 roadmap defined 2026-06-02: Phase 8 (bug aprovação) + Phase 9 (faixa de resumo)
@@ -238,6 +240,10 @@ Phase 30: Acompanhamento ao Vivo + Hardening — Not started
 | Phase 32 P04 | 10 min | 2 tasks | 1 files |
 | Phase 33 P01 | 25 min | 3 tasks | 2 files |
 | Phase 33 P02 | 12 min | 2 tasks | 1 files |
+| Phase 34 P01 | 35min | 3 tasks | 13 files |
+| Phase 34 P02 | 30min | 2 tasks | 14 files |
+| Phase 34 P03 | 40min | 3 tasks | 16 files |
+| Phase 34 P04 | 35min | 3 tasks | 3 files |
 
 ## Decisions
 
@@ -299,6 +305,9 @@ Phase 30: Acompanhamento ao Vivo + Hardening — Not started
 - [Phase 33]: Compensacao 503 storage_unavailable entra na fase 33 (rescue confinado a save!, arte orfa removida) — Active Storage envia em after_commit; sem compensacao o retry da IA duplicaria artes (WR-04 fase 32)
 - [Phase 33]: Guard 400 para media_file que nao e ActionDispatch::Http::UploadedFile (T-33-01) — String atribuida ao anexo e tratada como signed blob id: 500 ou reaproveitamento de blob alheio
 - [Phase 33]: 33-02: a documentacao da API de IA nao cita expiracao da media_url nem limite de body do proxy (ambos nao verificados); proxy/S3 real ficam como human-check de fim de fase
+- [Phase 34]: 34-01: regra D-02 (volta para pending) no model Arte e chamada so pelo PATCH da IA; UI admin nao a adota
+- [Phase 34]: 34-02: whatsapp_groups.selected (default true); sync insere novos com selected false e usa update_only para nunca sobrescrever a escolha
+- [Phase 34]: 34-02: PATCH em lote de grupos e tudo ou nada (404 se um id sai do escopo da instancia do cliente), teto de 500 ids
 
 ## Quick Tasks Completed
 
@@ -311,11 +320,12 @@ Phase 30: Acompanhamento ao Vivo + Hardening — Not started
 | 2026-08-31 | 260831-i2e-n-o-esta-enviado-a-legenda-gostaria-de-q | Investigado envio de legenda no WhatsApp (comportamento já correto, caption estava vazio na Arte testada) + adicionado WhatsApp como plataforma da Arte (enum, ícone, rótulo). | complete ✓ |
 | 2026-08-31 | 260831-nb7-listar-as-inst-ncias-do-whatsapp-direto- | Select "Reutilizar conexão existente" passa a listar TODAS as instâncias que a Evolution API reporta ao vivo (fetch_instances), inclusive as sem cliente local vinculado ainda; adoção via InstanceProvisioner#adopt_named quando não há irmã local (reusa caminho da fase 26); zero I/O do #reuse preservado quando há irmã local (D-07). | complete ✓ |
 | 2026-08-31 | 260831-o9t-trocar-o-bot-o-parear-novamente-quando-c | Botão "Parear novamente" vira "Desvincular WhatsApp": nova ação #unlink flipa connection_state para :unpaired e soft-desativa os grupos em cache, sem tocar na sessão física do Evolution nem apagar histórico (mina de FK divulgacao_grupos evitada). Linha :unpaired conta como "sem instância"; InstanceProvisioner#persist_new/#reuse viram idempotentes (find_or_initialize_by) para re-provisionar por cima. #reconnect/"Gerar novo QR" intocados. | complete ✓ |
+| 2026-12-12 | 261212-hdi-concluir-rebranding-para-calendario-de-d | Concluir rebranding para "Calendário de Divulgações" sem quebrar produção: host público via APP_HOST (fallback no host de CORS_ORIGINS, lista nunca vazia), banco/usuário/bucket via ENV com default legado, seed que renomeia o admin legado (ADMIN_EMAIL) e prefixo Evolution novo com compatibilidade para o nome legado gravado; migração documentada no README. Pendências externas (domínio/DNS, e-mail do admin, CI dos testes) no SUMMARY. | complete ✓ |
 
 ## Session
 
-**Last session:** 2026-11-08T15:45:35.586Z
-**Stopped at:** Completed 33-02-PLAN.md
+**Last session:** 2026-12-12T16:52:52.455Z
+**Stopped at:** Completed 34-04-PLAN.md
 **Resume file:** None
 
 ### Blockers

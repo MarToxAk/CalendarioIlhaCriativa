@@ -22,6 +22,7 @@ Rails.application.routes.draw do
         collection do
           post :sync
           get  :sync_status
+          patch :update_selection
         end
       end
       resources :divulgacoes, only: [ :index, :new, :create, :show ] do
@@ -74,13 +75,19 @@ Rails.application.routes.draw do
       namespace :ai do
         # Documentacao para agentes de IA (docs/api-ia.md); exige a mesma ak_ key.
         get :docs, to: "docs#show"
-        resources :artes, only: [ :index, :create ]
+        resources :artes, only: [ :index, :show, :create, :update ] do
+          post :mark_revised, on: :member
+          resources :approval_responses, only: [ :index, :create ]
+        end
         resources :divulgacoes, only: [ :index, :show, :create ] do
           post :cancel, on: :member
         end
         resources :clients, only: [] do
           get :summary, on: :member
           get :whatsapp_groups, on: :member
+          patch :whatsapp_groups, on: :member, action: :select_whatsapp_groups, as: :select_whatsapp_groups
+          post "whatsapp_groups/sync", on: :member, action: :sync_whatsapp_groups, as: :sync_whatsapp_groups
+          patch "whatsapp_groups/:group_id", on: :member, action: :update_whatsapp_group, as: :update_whatsapp_group
         end
       end
     end

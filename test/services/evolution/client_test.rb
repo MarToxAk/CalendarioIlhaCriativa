@@ -152,7 +152,7 @@ class Evolution::ClientTest < ActiveSupport::TestCase
     Evolution::Client.instance_variable_set(:@connection, stubbed_post_connection(201, body.to_json))
 
     resp = Evolution::Client.create_instance(
-      instance_name: "livia_client_1",
+      instance_name: "divulgacoes_client_1",
       webhook_url: "https://example.com/webhooks/evolution",
       webhook_headers: { "X-Webhook-Secret" => "hmac-value" },
       api_key: "test-api-key"
@@ -170,7 +170,7 @@ class Evolution::ClientTest < ActiveSupport::TestCase
 
     assert_raises(Evolution::Errors::Unknown) do
       Evolution::Client.create_instance(
-        instance_name: "livia_client_1",
+        instance_name: "divulgacoes_client_1",
         webhook_url: "https://example.com/webhooks/evolution",
         webhook_headers: {},
         api_key: "test-api-key"
@@ -181,12 +181,12 @@ class Evolution::ClientTest < ActiveSupport::TestCase
   end
 
   test "create_instance raises Permanent matching /already in use/i on a 403 name collision" do
-    body = { "status" => 403, "error" => "Forbidden", "response" => { "message" => 'This name "livia_client_1" is already in use.' } }.to_json
+    body = { "status" => 403, "error" => "Forbidden", "response" => { "message" => 'This name "divulgacoes_client_1" is already in use.' } }.to_json
     Evolution::Client.instance_variable_set(:@connection, stubbed_post_connection(403, body))
 
     error = assert_raises(Evolution::Errors::Permanent) do
       Evolution::Client.create_instance(
-        instance_name: "livia_client_1",
+        instance_name: "divulgacoes_client_1",
         webhook_url: "https://example.com/webhooks/evolution",
         webhook_headers: {},
         api_key: "test-api-key"
@@ -201,11 +201,11 @@ class Evolution::ClientTest < ActiveSupport::TestCase
   test "send_text returns the response body on a 2xx with a Hash" do
     body = { "key" => { "id" => "MSG1" }, "status" => "PENDING" }.to_json
     Evolution::Client.instance_variable_set(
-      :@connection, stubbed_post_connection(201, body, path: "/message/sendText/livia_client_1")
+      :@connection, stubbed_post_connection(201, body, path: "/message/sendText/divulgacoes_client_1")
     )
 
     resp = Evolution::Client.send_text(
-      "livia_client_1", number: "123@g.us", text: "Bom dia a todos!", api_key: "test-api-key"
+      "divulgacoes_client_1", number: "123@g.us", text: "Bom dia a todos!", api_key: "test-api-key"
     )
 
     assert_equal "MSG1", resp.dig("key", "id")
@@ -216,11 +216,11 @@ class Evolution::ClientTest < ActiveSupport::TestCase
   test "send_media returns the response body on a 2xx with a Hash" do
     body = { "key" => { "id" => "MSG2" }, "status" => "PENDING" }.to_json
     Evolution::Client.instance_variable_set(
-      :@connection, stubbed_post_connection(201, body, path: "/message/sendMedia/livia_client_1")
+      :@connection, stubbed_post_connection(201, body, path: "/message/sendMedia/divulgacoes_client_1")
     )
 
     resp = Evolution::Client.send_media(
-      "livia_client_1", number: "123@g.us", mediatype: "image", media: "https://example.com/x.jpg",
+      "divulgacoes_client_1", number: "123@g.us", mediatype: "image", media: "https://example.com/x.jpg",
       api_key: "test-api-key", caption: "Legenda"
     )
 
@@ -231,11 +231,11 @@ class Evolution::ClientTest < ActiveSupport::TestCase
 
   test "send_text raises Unknown when the 2xx body is not a Hash" do
     Evolution::Client.instance_variable_set(
-      :@connection, stubbed_post_connection(200, "[]", path: "/message/sendText/livia_client_1")
+      :@connection, stubbed_post_connection(200, "[]", path: "/message/sendText/divulgacoes_client_1")
     )
 
     assert_raises(Evolution::Errors::Unknown) do
-      Evolution::Client.send_text("livia_client_1", number: "123@g.us", text: "Oi", api_key: "test-api-key")
+      Evolution::Client.send_text("divulgacoes_client_1", number: "123@g.us", text: "Oi", api_key: "test-api-key")
     end
   ensure
     Evolution::Client.instance_variable_set(:@connection, nil)
@@ -243,11 +243,11 @@ class Evolution::ClientTest < ActiveSupport::TestCase
 
   test "send_media raises Unknown when the 2xx body is not a Hash" do
     Evolution::Client.instance_variable_set(
-      :@connection, stubbed_post_connection(200, "[]", path: "/message/sendMedia/livia_client_1")
+      :@connection, stubbed_post_connection(200, "[]", path: "/message/sendMedia/divulgacoes_client_1")
     )
 
     assert_raises(Evolution::Errors::Unknown) do
-      Evolution::Client.send_media("livia_client_1", number: "123@g.us", mediatype: "image",
+      Evolution::Client.send_media("divulgacoes_client_1", number: "123@g.us", mediatype: "image",
                                     media: "https://example.com/x.jpg", api_key: "test-api-key")
     end
   ensure
@@ -257,11 +257,11 @@ class Evolution::ClientTest < ActiveSupport::TestCase
   test "send_media propagates a 400 (free-text sendMedia error) as Permanent, no new parser written" do
     body = { "status" => 400, "error" => "Bad Request", "response" => { "message" => "Group announce-only, cannot send" } }.to_json
     Evolution::Client.instance_variable_set(
-      :@connection, stubbed_post_connection(400, body, path: "/message/sendMedia/livia_client_1")
+      :@connection, stubbed_post_connection(400, body, path: "/message/sendMedia/divulgacoes_client_1")
     )
 
     assert_raises(Evolution::Errors::Permanent) do
-      Evolution::Client.send_media("livia_client_1", number: "123@g.us", mediatype: "image",
+      Evolution::Client.send_media("divulgacoes_client_1", number: "123@g.us", mediatype: "image",
                                     media: "https://example.com/x.jpg", api_key: "test-api-key")
     end
   ensure
@@ -272,10 +272,10 @@ class Evolution::ClientTest < ActiveSupport::TestCase
   test "connect returns a normalized Hash on a 2xx with a valid QR" do
     body = { "base64" => "data:image/png;base64,qr", "code" => "2@abc", "pairingCode" => "ABCD1234", "count" => 1 }.to_json
     Evolution::Client.instance_variable_set(
-      :@connection, stubbed_connection(200, body, path: "/instance/connect/livia_client_1")
+      :@connection, stubbed_connection(200, body, path: "/instance/connect/divulgacoes_client_1")
     )
 
-    resp = Evolution::Client.connect("livia_client_1", api_key: "test-api-key")
+    resp = Evolution::Client.connect("divulgacoes_client_1", api_key: "test-api-key")
 
     assert_equal "data:image/png;base64,qr", resp[:base64]
     assert_equal "2@abc", resp[:code]
@@ -288,10 +288,10 @@ class Evolution::ClientTest < ActiveSupport::TestCase
   test "connect normalizes a QR nested under the qrcode key" do
     body = { "qrcode" => { "base64" => "data:image/png;base64,nested", "code" => "2@nested", "count" => 2 } }.to_json
     Evolution::Client.instance_variable_set(
-      :@connection, stubbed_connection(200, body, path: "/instance/connect/livia_client_1")
+      :@connection, stubbed_connection(200, body, path: "/instance/connect/divulgacoes_client_1")
     )
 
-    resp = Evolution::Client.connect("livia_client_1", api_key: "test-api-key")
+    resp = Evolution::Client.connect("divulgacoes_client_1", api_key: "test-api-key")
 
     assert_equal "data:image/png;base64,nested", resp[:base64]
     assert_equal "2@nested", resp[:code]
@@ -303,11 +303,11 @@ class Evolution::ClientTest < ActiveSupport::TestCase
   test "connect raises Transient when the 2xx body has error=true (Pitfall 6)" do
     body = { "error" => true, "message" => "The instance does not exist" }.to_json
     Evolution::Client.instance_variable_set(
-      :@connection, stubbed_connection(200, body, path: "/instance/connect/livia_client_1")
+      :@connection, stubbed_connection(200, body, path: "/instance/connect/divulgacoes_client_1")
     )
 
     error = assert_raises(Evolution::Errors::Transient) do
-      Evolution::Client.connect("livia_client_1", api_key: "test-api-key")
+      Evolution::Client.connect("divulgacoes_client_1", api_key: "test-api-key")
     end
     refute_includes error.message, "does not exist"
   ensure
@@ -316,11 +316,11 @@ class Evolution::ClientTest < ActiveSupport::TestCase
 
   test "connect raises Unknown when the 2xx body is not a Hash" do
     Evolution::Client.instance_variable_set(
-      :@connection, stubbed_connection(200, "[]", path: "/instance/connect/livia_client_1")
+      :@connection, stubbed_connection(200, "[]", path: "/instance/connect/divulgacoes_client_1")
     )
 
     assert_raises(Evolution::Errors::Unknown) do
-      Evolution::Client.connect("livia_client_1", api_key: "test-api-key")
+      Evolution::Client.connect("divulgacoes_client_1", api_key: "test-api-key")
     end
   ensure
     Evolution::Client.instance_variable_set(:@connection, nil)
@@ -329,11 +329,11 @@ class Evolution::ClientTest < ActiveSupport::TestCase
   test "set_webhook returns the response body on a 201" do
     body = { "webhook" => { "enabled" => true } }.to_json
     Evolution::Client.instance_variable_set(
-      :@connection, stubbed_post_connection(201, body, path: "/webhook/set/livia_client_1")
+      :@connection, stubbed_post_connection(201, body, path: "/webhook/set/divulgacoes_client_1")
     )
 
     resp = Evolution::Client.set_webhook(
-      "livia_client_1",
+      "divulgacoes_client_1",
       url: "https://example.com/webhooks/evolution",
       headers: { "X-Webhook-Secret" => "hmac-value" },
       api_key: "test-api-key"
@@ -349,10 +349,10 @@ class Evolution::ClientTest < ActiveSupport::TestCase
     body = [ { "id" => "1@g.us", "subject" => "Grupo A" } ].to_json
     Evolution::Client.instance_variable_set(
       :@connection,
-      stubbed_connection(200, body, path: "/group/fetchAllGroups/livia_client_1?getParticipants=false")
+      stubbed_connection(200, body, path: "/group/fetchAllGroups/divulgacoes_client_1?getParticipants=false")
     )
 
-    resp = Evolution::Client.fetch_groups("livia_client_1", api_key: "test-api-key")
+    resp = Evolution::Client.fetch_groups("divulgacoes_client_1", api_key: "test-api-key")
 
     assert_equal 1, resp.size
     assert_equal "1@g.us", resp.first["id"]
@@ -363,11 +363,11 @@ class Evolution::ClientTest < ActiveSupport::TestCase
   test "fetch_groups raises Unknown when the 2xx body is a Hash (not an Array)" do
     Evolution::Client.instance_variable_set(
       :@connection,
-      stubbed_connection(200, "{}", path: "/group/fetchAllGroups/livia_client_1?getParticipants=false")
+      stubbed_connection(200, "{}", path: "/group/fetchAllGroups/divulgacoes_client_1?getParticipants=false")
     )
 
     error = assert_raises(Evolution::Errors::Unknown) do
-      Evolution::Client.fetch_groups("livia_client_1", api_key: "test-api-key")
+      Evolution::Client.fetch_groups("divulgacoes_client_1", api_key: "test-api-key")
     end
     refute_includes error.message, "{}"
   ensure
@@ -379,11 +379,11 @@ class Evolution::ClientTest < ActiveSupport::TestCase
     Evolution::Client.instance_variable_set(
       :@connection,
       stubbed_connection(200, html, { "Content-Type" => "text/html" },
-                          path: "/group/fetchAllGroups/livia_client_1?getParticipants=false")
+                          path: "/group/fetchAllGroups/divulgacoes_client_1?getParticipants=false")
     )
 
     assert_raises(Evolution::Errors::Unknown) do
-      Evolution::Client.fetch_groups("livia_client_1", api_key: "test-api-key")
+      Evolution::Client.fetch_groups("divulgacoes_client_1", api_key: "test-api-key")
     end
   ensure
     Evolution::Client.instance_variable_set(:@connection, nil)
@@ -399,11 +399,11 @@ class Evolution::ClientTest < ActiveSupport::TestCase
   test "fetch_groups raises Unknown (not a raw Faraday::ParsingError) when the 2xx body is malformed JSON with a json Content-Type" do
     Evolution::Client.instance_variable_set(
       :@connection,
-      stubbed_connection(200, "not json{", path: "/group/fetchAllGroups/livia_client_1?getParticipants=false")
+      stubbed_connection(200, "not json{", path: "/group/fetchAllGroups/divulgacoes_client_1?getParticipants=false")
     )
 
     error = assert_raises(Evolution::Errors::Unknown) do
-      Evolution::Client.fetch_groups("livia_client_1", api_key: "test-api-key")
+      Evolution::Client.fetch_groups("divulgacoes_client_1", api_key: "test-api-key")
     end
     assert_kind_of Evolution::Errors::Unknown, error
   ensure
@@ -414,11 +414,11 @@ class Evolution::ClientTest < ActiveSupport::TestCase
     body = { "status" => 400, "error" => "Bad Request", "response" => { "message" => "getParticipants is required" } }.to_json
     Evolution::Client.instance_variable_set(
       :@connection,
-      stubbed_connection(400, body, path: "/group/fetchAllGroups/livia_client_1?getParticipants=false")
+      stubbed_connection(400, body, path: "/group/fetchAllGroups/divulgacoes_client_1?getParticipants=false")
     )
 
     assert_raises(Evolution::Errors::Permanent) do
-      Evolution::Client.fetch_groups("livia_client_1", api_key: "test-api-key")
+      Evolution::Client.fetch_groups("divulgacoes_client_1", api_key: "test-api-key")
     end
   ensure
     Evolution::Client.instance_variable_set(:@connection, nil)
@@ -426,7 +426,7 @@ class Evolution::ClientTest < ActiveSupport::TestCase
 
   test "fetch_groups sends getParticipants=false in the query string" do
     stubs = Faraday::Adapter::Test::Stubs.new do |s|
-      s.get("/group/fetchAllGroups/livia_client_1?getParticipants=false") do |_env|
+      s.get("/group/fetchAllGroups/divulgacoes_client_1?getParticipants=false") do |_env|
         [ 200, { "Content-Type" => "application/json" }, "[]" ]
       end
     end
@@ -439,7 +439,7 @@ class Evolution::ClientTest < ActiveSupport::TestCase
       end
     )
 
-    assert_equal [], Evolution::Client.fetch_groups("livia_client_1", api_key: "test-api-key")
+    assert_equal [], Evolution::Client.fetch_groups("divulgacoes_client_1", api_key: "test-api-key")
     stubs.verify_stubbed_calls
   ensure
     Evolution::Client.instance_variable_set(:@connection, nil)
@@ -447,7 +447,7 @@ class Evolution::ClientTest < ActiveSupport::TestCase
 
   test "fetch_groups api_key: per call overrides the memoized global apikey header" do
     stubs = Faraday::Adapter::Test::Stubs.new do |s|
-      s.get("/group/fetchAllGroups/livia_client_1?getParticipants=false") do |env|
+      s.get("/group/fetchAllGroups/divulgacoes_client_1?getParticipants=false") do |env|
         [ 200, { "Content-Type" => "application/json" }, [ { "id" => env.request_headers["apikey"] } ].to_json ]
       end
     end
@@ -461,7 +461,7 @@ class Evolution::ClientTest < ActiveSupport::TestCase
       end
     )
 
-    resp = Evolution::Client.fetch_groups("livia_client_1", api_key: "instance-token-value")
+    resp = Evolution::Client.fetch_groups("divulgacoes_client_1", api_key: "instance-token-value")
 
     assert_equal "instance-token-value", resp.first["id"]
   ensure
@@ -471,7 +471,7 @@ class Evolution::ClientTest < ActiveSupport::TestCase
   test "fetch_groups uses Evolution::READ_TIMEOUT_GROUPS, not READ_TIMEOUT_FAST" do
     captured_read_timeout = nil
     stubs = Faraday::Adapter::Test::Stubs.new do |s|
-      s.get("/group/fetchAllGroups/livia_client_1?getParticipants=false") do |env|
+      s.get("/group/fetchAllGroups/divulgacoes_client_1?getParticipants=false") do |env|
         captured_read_timeout = env.request.read_timeout
         [ 200, { "Content-Type" => "application/json" }, "[]" ]
       end
@@ -485,7 +485,7 @@ class Evolution::ClientTest < ActiveSupport::TestCase
       end
     )
 
-    Evolution::Client.fetch_groups("livia_client_1", api_key: "test-api-key")
+    Evolution::Client.fetch_groups("divulgacoes_client_1", api_key: "test-api-key")
 
     assert_equal Evolution::READ_TIMEOUT_GROUPS, captured_read_timeout
     refute_equal Evolution::READ_TIMEOUT_FAST, captured_read_timeout

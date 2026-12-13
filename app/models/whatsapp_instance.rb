@@ -24,11 +24,38 @@ class WhatsappInstance < ApplicationRecord
   # error?" vs "atributo presente?"). `sync_error:` elimina a colisão.
   enum :groups_sync_state, { idle: 0, syncing: 1, sync_error: 2 }, prefix: :groups_sync
 
+  # Prefixo das instâncias NOVAS no Evolution. LEGACY_INSTANCE_NAME_PREFIX é o prefixo
+  # anterior ao rebranding e NÃO pode ser removido enquanto existir linha gravada ou
+  # instância no manager com esse prefixo (o nome é a chave do HMAC do webhook e do roteamento).
+  INSTANCE_NAME_PREFIX = "divulgacoes_client_"
+  LEGACY_INSTANCE_NAME_PREFIX = "livia_client_"
+
+  # Nome legado (pré-rebranding) da instância do cliente — só para compatibilidade.
+  def self.legacy_evolution_name_for(client) = "#{LEGACY_INSTANCE_NAME_PREFIX}#{client.id}"
+
   # Nome determinístico e estável da instância no Evolution — namespaced porque
   # o manager é compartilhado com outras apps da agência. client.id não rotaciona
   # (ao contrário de access_token), então a adoção de instância existente pode
-  # confiar neste nome sem I/O extra.
-  def self.evolution_name_for(client) = "livia_client_#{client.id}"
+  # confiar neste nome.
+  #
+  # Compatibilidade pós-rebranding: se o cliente tem uma linha gravada com o nome legado
+  # DO PRÓPRIO id (qualquer connection_state, inclusive :unpaired deixado por #unlink), o
+  # nome legado continua valendo; senão vale o prefixo novo. Match EXATO por client_id +
+  # nome (T-26-07) — a linha de um cliente que reutilizou a conexão legada de OUTRO
+  # cliente não faz este cliente herdar aquele nome.
+  #
+  # Deixou de ser "sem I/O": faz uma consulta indexada por client_id. Por isso os 3
+  # chamadores (InstanceProvisioner#call, shareable_targets e o guard de
+  # Admin::WhatsappInstancesController#reuse) continuam corretos sem mudança: o cliente com
+  # linha legada mantém Criar -> 403 -> adopt sobre a mesma sessão pareada e continua sem
+  # ver a própria conexão no select de reuso. webhook_secret_for é HMAC do nome GRAVADO,
+  # então o X-Webhook-Secret já configurado no Evolution continua batendo.
+  def self.evolution_name_for(client)
+    legacy_name = legacy_evolution_name_for(client)
+    return legacy_name if where(client_id: client.id, instance_name: legacy_name).exists?
+
+    "#{INSTANCE_NAME_PREFIX}#{client.id}"
+  end
 
   # Fase 31 (D-03): índice de instance_name deixou de ser UNIQUE — N linhas podem
   # apontar para a MESMA conexão física (mesmo instance_name/token), uma por

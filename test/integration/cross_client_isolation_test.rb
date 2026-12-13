@@ -22,7 +22,7 @@ require "test_helper"
 # (instância + grupo + arte aprovada + Divulgacao) de
 # test/jobs/whatsapp/send_to_group_job_test.rb.
 class CrossClientIsolationTest < ActionDispatch::IntegrationTest
-  ADMIN_EMAIL    = "admin_cross_client_isolation@ilhacriativa.com.br"
+  ADMIN_EMAIL    = "admin_cross_client_isolation@calendario-divulgacoes.example"
   ADMIN_PASSWORD = ENV.fetch("ADMIN_PASSWORD", "SenhaSegura123!")
   AI_API_KEY     = "ak_test_#{SecureRandom.hex(8)}"
 
@@ -168,7 +168,7 @@ class CrossClientIsolationTest < ActionDispatch::IntegrationTest
   # --- Test 4: isolamento sobrevive a instance_name compartilhado (fase 31) --
 
   test "isolamento cross-client sobrevive com um par de clientes-irmãos compartilhando instance_name (D-02, SEG-04)" do
-    shared_instance_name = "livia_client_sibling_pair_#{SecureRandom.hex(4)}"
+    shared_instance_name = "divulgacoes_client_sibling_pair_#{SecureRandom.hex(4)}"
     client_c = build_client_with_whatsapp!(
       name: "Cliente C (irmão de A)", password: "senhaC123", token: "SEGREDO-INSTANCIA-C",
       instance_name: shared_instance_name
@@ -297,6 +297,97 @@ class CrossClientIsolationTest < ActionDispatch::IntegrationTest
     assert_not_includes jids_sibling, @group_b.remote_jid
   end
 
+  # --- API de IA: escolha de grupos (fase 34, D-11 / D-15) -------------------
+
+  test "API de IA: PATCH de grupo do cliente B pela URL do A responde 404 e o grupo de B não muda" do
+    # Controle positivo: a ação legítima no próprio cliente responde 200 e muda o banco.
+    ai_patch_group(@client_a, @group_a.id, selected: false)
+    assert_response :ok
+    assert_equal false, @group_a.reload.selected
+
+    assert @group_b.reload.selected
+    ai_patch_group(@client_a, @group_b.id, selected: false)
+    assert_response :not_found
+    assert_equal "not_found", response.parsed_body.dig("errors", 0, "code")
+    assert @group_b.reload.selected, "o grupo do cliente B nao pode mudar pela URL do A"
+  end
+
+  test "API de IA: lote com um grupo do cliente B na URL do A responde 404 e nada muda" do
+    # Controle positivo: lote válido só com grupos do A.
+    ai_patch_groups(@client_a, unselected_ids: [ @group_a.id ])
+    assert_response :ok
+    assert_equal [ @group_a.id ], response.parsed_body["data"].map { |g| g["id"] }
+    assert_equal false, @group_a.reload.selected
+
+    # Tudo ou nada: o id do A (reativado no mesmo lote) e o do B juntos não mudam nada.
+    ai_patch_groups(@client_a, selected_ids: [ @group_a.id, @group_b.id ])
+    assert_response :not_found
+    assert_equal false, @group_a.reload.selected, "o grupo do A nao pode mudar quando o lote falha"
+    assert @group_b.reload.selected, "o grupo do B nao pode mudar pela URL do A"
+
+    ai_patch_groups(@client_a, unselected_ids: [ @group_b.id, @group_a.id ])
+    assert_response :not_found
+    assert @group_b.reload.selected
+  end
+
+  test "API de IA: cliente-irmão da mesma conexão não compartilha a escolha de grupos" do
+    shared_instance_name = "divulgacoes_client_sibling_sel_#{SecureRandom.hex(4)}"
+    client_c = build_client_with_whatsapp!(
+      name: "Cliente C (irmão de D)", password: "senhaC123", token: "SEGREDO-INSTANCIA-C2",
+      instance_name: shared_instance_name
+    )
+    client_d = build_client_with_whatsapp!(
+      name: "Cliente D (irmão de C)", password: "senhaD123", token: "SEGREDO-INSTANCIA-D2",
+      instance_name: shared_instance_name
+    )
+    shared_jid = "grupo-compartilhado@g.us"
+    group_c = client_c.whatsapp_instance.whatsapp_groups.create!(remote_jid: shared_jid, subject: "Grupo C", active: true, synced_at: Time.current)
+    group_d = client_d.whatsapp_instance.whatsapp_groups.create!(remote_jid: shared_jid, subject: "Grupo D", active: true, synced_at: Time.current)
+    assert_not_equal group_c.id, group_d.id
+
+    # Controle positivo: o C desmarca o PRÓPRIO grupo.
+    ai_patch_group(client_c, group_c.id, selected: false)
+    assert_response :ok
+    assert_equal false, group_c.reload.selected
+
+    # A irmã não é afetada, mesmo com o mesmo remote_jid e a mesma conexão física.
+    assert group_d.reload.selected, "a escolha do cliente-irmao nao pode mudar"
+
+    ai_patch_group(client_c, group_d.id, selected: false)
+    assert_response :not_found
+    assert group_d.reload.selected
+  end
+
+  test "API de IA: GET whatsapp_groups?selected=all do A nunca traz grupos do B nem de cliente-irmão" do
+    sibling = build_client_with_whatsapp!(
+      name: "Cliente Irmão de B (seleção)", password: "senhaS123", token: "SEGREDO-INSTANCIA-S2",
+      instance_name: @instance_b.instance_name
+    )
+    group_sibling = sibling.whatsapp_instance.whatsapp_groups.create!(
+      remote_jid: "grupo-irmao-sel@g.us", subject: "Grupo do Irmão", active: true, synced_at: Time.current, selected: false
+    )
+
+    # Controle positivo: com o grupo desmarcado, selected=all ainda traz o do próprio A.
+    ai_patch_group(@client_a, @group_a.id, selected: false)
+    assert_response :ok
+    get "/api/v1/ai/clients/#{@client_a.id}/whatsapp_groups", params: { selected: "all" }, headers: ai_headers
+    assert_response :ok
+    items = response.parsed_body["data"]
+    assert_equal [ @group_a.id ], items.map { |g| g["id"] }
+    assert_equal [ false ], items.map { |g| g["selected"] }
+
+    ids = items.map { |g| g["id"] }
+    jids = items.map { |g| g["remote_jid"] }
+    assert_not_includes ids, @group_b.id
+    assert_not_includes ids, group_sibling.id
+    assert_not_includes jids, @group_b.remote_jid
+    assert_not_includes jids, group_sibling.remote_jid
+
+    # O irmão de B também só enxerga o que é seu.
+    get "/api/v1/ai/clients/#{sibling.id}/whatsapp_groups", params: { selected: "all" }, headers: ai_headers
+    assert_equal [ group_sibling.id ], response.parsed_body["data"].map { |g| g["id"] }
+  end
+
   private
 
   # Bearer + JSON; seta a key de teste (guardando a original uma única vez para o
@@ -319,6 +410,15 @@ class CrossClientIsolationTest < ActionDispatch::IntegrationTest
       scheduled_for: 3.days.from_now.change(usec: 0).iso8601
     }
     post "/api/v1/ai/divulgacoes", params: body.to_json, headers: ai_headers
+  end
+
+  def ai_patch_group(client, group_id, selected:)
+    patch "/api/v1/ai/clients/#{client.id}/whatsapp_groups/#{group_id}", params: { selected: selected }.to_json, headers: ai_headers
+  end
+
+  def ai_patch_groups(client, selected_ids: nil, unselected_ids: nil)
+    body = { selected_ids: selected_ids, unselected_ids: unselected_ids }.compact
+    patch "/api/v1/ai/clients/#{client.id}/whatsapp_groups", params: body.to_json, headers: ai_headers
   end
 
   def ai_group_jids(client)

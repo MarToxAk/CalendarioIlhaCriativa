@@ -16,45 +16,65 @@ class Admin::WhatsappGroupsController < Admin::BaseController
                                  .order(Arel.sql("subject ASC NULLS LAST")).order(:remote_jid)
   end
 
-  # Dispara Whatsapp::SyncGroupsJob em background (GRUPO-01). Instância
-  # ausente/não conectada NUNCA enfileira -- guard cedo, sem gravar estado.
-  # Guard de cache de 15s (Pitfall 8) evita duplo-clique/sync-spam: só
-  # prossegue se conseguiu ESCREVER a chave (mesmo precedente de
-  # #pull_fresh_qr, T-26-15). Esse TTL é mais curto que a pior duração
-  # possível do job (3 tentativas x 30s de retry_on + timeouts HTTP), então
-  # o guard sozinho não impede um segundo job concorrente para a mesma
-  # instância depois que a chave expira -- o check em groups_sync_syncing?
-  # cobre exatamente essa janela, gate no estado real em vez de um TTL fixo
-  # (WR-02 do code review da fase 27).
+  # Dispara Whatsapp::SyncGroupsJob em background (GRUPO-01). Todo o guard
+  # (instância conectada, gate de irmãs, cache de 15s, estado syncing) vive em
+  # Whatsapp::GroupSyncRequest, o mesmo serviço do endpoint da IA (fase 34, D-11);
+  # aqui só se traduz o resultado para o flash.
   def sync
-    if @instance.nil? || !@instance.connected?
-      return redirect_to admin_client_whatsapp_groups_path(@client),
-             alert: "A instância está desconectada. Reconecte o número antes de sincronizar os grupos."
+    case Whatsapp::GroupSyncRequest.call(@instance)
+    when :not_connected
+      redirect_to admin_client_whatsapp_groups_path(@client),
+                  alert: "A instância está desconectada. Reconecte o número antes de sincronizar os grupos."
+    when :already_syncing
+      redirect_to admin_client_whatsapp_groups_path(@client), notice: "Sincronização já em andamento."
+    when :enqueue_failed
+      redirect_to admin_client_whatsapp_groups_path(@client),
+                  alert: "Não foi possível iniciar a sincronização. Tente de novo em instantes."
+    else
+      redirect_to admin_client_whatsapp_groups_path(@client),
+                  notice: "Sincronização iniciada. Os grupos aparecem aqui em instantes."
+    end
+  end
+
+  # Fase 34 (D-12): grava a escolha de divulgação dos grupos DA PÁGINA pelo mesmo serviço da API
+  # (Whatsapp::GroupSelection, escopado na instância do cliente da URL, tudo ou nada).
+  #
+  # WR-04 (34-REVIEW): só o que o admin MUDOU é gravado. O form manda o estado completo da página
+  # (page_group_ids[] + selected_group_ids[]) e também quem estava escolhido quando a página foi
+  # renderizada (originally_selected_ids[]); marcados agora = marcados - originais, desmarcados agora
+  # = originais - marcados. Assim um grupo que a IA desmarcou depois de a página abrir, e que o admin
+  # nem tocou, NÃO volta a ser elegível para envios reais só porque o checkbox velho ainda vinha
+  # marcado. Id fora da página é ignorado; id de outro cliente/inativo/inexistente -> nada é gravado.
+  def update_selection
+    if @instance.nil?
+      return redirect_to admin_client_whatsapp_groups_path(@client), alert: "Este cliente ainda não tem um número pareado."
     end
 
-    # 31-REVIEW.md WR-02: o guard tem que enxergar TODAS as linhas-irmãs
-    # (mesmo instance_name/conexão física), não só a linha do cliente atual --
-    # com instância compartilhada, cada irmã tem seu próprio id e seu próprio
-    # groups_sync_state, então checar só `@instance.groups_sync_syncing?`
-    # deixaria cada cliente passar pelo guard independentemente e disparar seu
-    # próprio Whatsapp::SyncGroupsJob para a MESMA conexão física ao mesmo
-    # tempo -- correndo com batch_started_at diferentes na passada de
-    # desativação do GroupSynchronizer. `siblings` inclui `@instance` (D-05),
-    # então continua cobrindo o caso "esta própria linha está syncing".
-    if @instance.siblings.groups_sync_syncing.exists?
-      return redirect_to admin_client_whatsapp_groups_path(@client), notice: "Sincronização já em andamento."
+    permitted = params.permit(:page, page_group_ids: [], selected_group_ids: [], originally_selected_ids: [])
+    page_ids  = numeric_ids(permitted[:page_group_ids])
+    marked    = numeric_ids(permitted[:selected_group_ids])
+    return redirect_to(admin_client_whatsapp_groups_path(@client), alert: "Nenhum grupo para salvar.") if page_ids.empty?
+
+    page = permitted[:page].to_s.match?(/\A\d+\z/) ? permitted[:page] : nil
+    # Sem o estado original não há como saber o que o admin mudou (aba aberta antes desta versão, ou
+    # POST montado à mão): recusa em vez de adivinhar e regravar a página inteira.
+    unless params.key?(:originally_selected_ids)
+      return redirect_to admin_client_whatsapp_groups_path(@client, page: page),
+                         alert: "A página de grupos está desatualizada. Recarregue e salve de novo."
     end
 
-    # Mesma razão acima para o cache key: `instance_name` (não `id`) garante
-    # que o guard de 15s também barra um segundo clique vindo do painel de
-    # OUTRO cliente-irmão, não só re-cliques do mesmo cliente.
-    return redirect_to(admin_client_whatsapp_groups_path(@client), notice: "Sincronização já em andamento.") \
-      unless Rails.cache.write("wa_groups_sync_#{@instance.instance_name}", true, unless_exist: true, expires_in: 15.seconds)
+    originally  = numeric_ids(permitted[:originally_selected_ids])
+    changed_on  = (marked - originally) & page_ids
+    changed_off = (originally - marked) & page_ids
+    if changed_on.empty? && changed_off.empty?
+      return redirect_to admin_client_whatsapp_groups_path(@client, page: page), notice: "Nenhuma alteração para salvar."
+    end
 
-    @instance.update!(groups_sync_state: :syncing, groups_sync_error: nil)
-    Whatsapp::SyncGroupsJob.perform_later(@instance)
-    redirect_to admin_client_whatsapp_groups_path(@client),
-                notice: "Sincronização iniciada. Os grupos aparecem aqui em instantes."
+    Whatsapp::GroupSelection.new(@instance).apply(selected_ids: changed_on, unselected_ids: changed_off)
+    redirect_to admin_client_whatsapp_groups_path(@client, page: page),
+                notice: "Seleção de grupos salva. Só os grupos marcados aparecem para agendar divulgações."
+  rescue ActiveRecord::RecordNotFound
+    redirect_to admin_client_whatsapp_groups_path(@client), alert: "Grupo não encontrado."
   end
 
   # Prova canônica do isolamento cross-client da fase (GRUPO-03/SC5): o único
@@ -78,6 +98,11 @@ class Admin::WhatsappGroupsController < Admin::BaseController
   end
 
   private
+
+  # Só ids inteiros (descarta lixo, escalares no lugar da lista e Hash).
+  def numeric_ids(values)
+    Array(values).map(&:to_s).grep(/\A\d+\z/).map(&:to_i).uniq
+  end
 
   def set_client   = @client = Client.find(params[:client_id])
   def set_instance = @instance = @client.whatsapp_instance

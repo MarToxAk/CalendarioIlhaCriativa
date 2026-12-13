@@ -1,7 +1,7 @@
 require "test_helper"
 
 class AdminWhatsappInstancesControllerTest < ActionDispatch::IntegrationTest
-  ADMIN_EMAIL    = "admin_wa@ilhacriativa.com.br"
+  ADMIN_EMAIL    = "admin_wa@calendario-divulgacoes.example"
   ADMIN_PASSWORD = ENV.fetch("ADMIN_PASSWORD", "SenhaSegura123!")
 
   setup do
@@ -422,7 +422,7 @@ class AdminWhatsappInstancesControllerTest < ActionDispatch::IntegrationTest
   test "reuse com instance_name inexistente nao cria linha e redireciona com alert generico" do
     assert_no_difference "WhatsappInstance.count" do
       Evolution::Client.stub(:fetch_instances, ->(**) { [] }) do
-        post reuse_admin_client_whatsapp_instance_path(@client), params: { source_instance_name: "nao-existe-livia_client_999" }
+        post reuse_admin_client_whatsapp_instance_path(@client), params: { source_instance_name: "nao-existe-divulgacoes_client_999" }
       end
     end
 
@@ -450,7 +450,7 @@ class AdminWhatsappInstancesControllerTest < ActionDispatch::IntegrationTest
   # --- reuse sem irma local (quick task 260831-nb7) — adocao ao vivo --------
 
   test "reuse com source_instance_name sem nenhuma linha local adota ao vivo via adopt_named" do
-    name = "livia_client_reuse_adopt_smoke"
+    name = "divulgacoes_client_reuse_adopt_smoke"
     fake_instance = { "name" => name, "connectionStatus" => "open", "hash" => "reuse-adopt-token", "id" => "remote-reuse-adopt" }
 
     assert_difference "WhatsappInstance.count", 1 do

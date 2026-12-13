@@ -3,7 +3,7 @@ require "test_helper"
 class Client::HomeControllerTest < ActionDispatch::IntegrationTest
   def setup
     @client = Client.create!(
-      name: "Livia Teste",
+      name: "Cliente Teste Home",
       password: "senha123",
       password_confirmation: "senha123"
     )

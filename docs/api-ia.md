@@ -13,7 +13,16 @@ Este texto também é servido por `GET /api/v1/ai/docs` (exige a mesma chave).
 3. **Nunca invente ids.** Use sempre ids devolvidos pela API (`client_id`, `arte_id`, ids de grupo).
 4. **Um cliente por vez.** Arte e grupos são resolvidos pelo cliente informado. Um id de outro cliente
    responde 404, sem revelar de quem é.
-5. **Não há edição nem exclusão.** Só dá para criar, consultar e cancelar.
+5. **A arte pode ser editada e aprovada pela API; não existe exclusão.** Divulgações só podem ser criadas,
+   consultadas e canceladas. Não existe alteração de horário (veja "Reagendar", seção 4).
+6. **Editar devolve a arte para aprovação.** Mudar legenda, link, tipo de mídia ou arquivo coloca a arte em `pending`
+   e a resposta traz `meta.returned_to_pending`. Quando for `true`, a arte precisa ser aprovada de novo (seção 5.2).
+7. **Arte em divulgação não é editável.** Com divulgação agendada, em andamento ou concluída, o PATCH é 422. Cancele a
+   divulgação agendada ou crie outra arte.
+8. **Aprovar ou pedir alteração em nome do cliente só depois de confirmar com o humano.** A resposta fica registrada
+   com `"source": "ai"` e vale como decisão do cliente.
+9. **Escolher grupos muda quem recebe as próximas divulgações.** Confirme com o humano antes de marcar ou desmarcar
+   (seção 5.3). Só grupos ativos e escolhidos aceitam divulgação.
 
 ## 2. Autenticação
 
@@ -41,14 +50,15 @@ Em erro, `data` é `null` e `errors` traz objetos `{ "code", "detail", "field" }
 
 | Status | `code` | Quando |
 |---|---|---|
-| 400 | `bad_request` | Parâmetro ausente, malformado ou filtro inválido; também `media_file` que não seja um arquivo enviado em multipart |
+| 400 | `bad_request` | Parâmetro ausente, malformado ou filtro inválido; também `media_file` que não seja um arquivo enviado em multipart, PATCH sem nenhum campo para alterar e lote de grupos inválido |
 | 401 | `unauthorized` | Chave ausente ou inválida |
 | 404 | `not_found` | Recurso inexistente, ou id de outro cliente |
 | 404 | `page_out_of_range` | `page` maior que o total de páginas |
-| 422 | `validation_error` | Regra de negócio falhou (ver `detail` e `field`) |
+| 409 | `sync_in_progress` | Já há uma sincronização de grupos em andamento para a conexão do cliente |
+| 422 | `validation_error` | Regra de negócio falhou (ver `detail` e `field`). Inclui a edição bloqueada por divulgação (`field: "base"`), `mark_revised` fora de `change_requested` (`field: "status"`), aprovação de arte que não está `pending`/`revised` (`field: "arte"`) e sync de cliente sem WhatsApp conectado (`field: "base"`) |
 | 429 | `too_many_requests` | Limite de 60 pedidos por minuto por chave. Aguarde e tente de novo |
-| 503 | `enqueue_failed` | O disparo não pôde ser enfileirado; a divulgação foi cancelada |
-| 503 | `storage_unavailable` | O arquivo da arte não pôde ser gravado. Em geral nada foi criado e é seguro tentar de novo; se o `detail` disser que a arte pode ter ficado criada, não repita às cegas: avise o humano |
+| 503 | `enqueue_failed` | O disparo da divulgação ou a sincronização de grupos não pôde ser enfileirado. Na divulgação, ela foi cancelada e nada ficou agendado; no sync, nada ficou em andamento. Nos dois casos é seguro tentar de novo |
+| 503 | `storage_unavailable` | O arquivo da arte não pôde ser gravado. No `PATCH`, **nada foi alterado**. No `POST`, em geral **nada foi criado** e é seguro tentar de novo; se o `detail` disser que a arte pode ter ficado criada, não repita às cegas: avise o humano |
 
 **Paginação:** `?page=1&per_page=25` (padrão 25, máximo 100). A resposta traz em `meta.pagination`:
 `page`, `per_page`, `total_count`, `total_pages`. `page` inválido (`abc`, `0`, `-1`) é 400.
@@ -56,17 +66,53 @@ Em erro, `data` é `null` e `errors` traz objetos `{ "code", "detail", "field" }
 **Datas:** `YYYY-MM-DD` nos filtros. Horários de agendamento em ISO 8601 **com offset**, por exemplo
 `2026-11-20T14:00:00-03:00`.
 
-## 4. Fluxo recomendado para divulgar uma arte
+## 4. Fluxos recomendados
 
-Se a arte ainda não existe, crie-a com `POST /artes` enviando o arquivo (seção 5.2). Ela nasce `pending` e o
-cliente precisa aprová-la pelo link antes de aparecer no passo 1; não há atalho de aprovação para a IA.
+### Divulgar uma arte
 
-1. `GET /artes?from=...&to=...&client_id=...` — encontre a arte aprovada (só aprovadas aparecem).
-2. `GET /clients/:id/whatsapp_groups` — descubra os ids dos grupos do cliente.
+Se a arte ainda não existe, crie-a com `POST /artes` enviando o arquivo (seção 5.2). Ela nasce `pending` e precisa ser
+aprovada antes de aparecer no passo 1. O cliente aprova pelo link; a IA só aprova em nome dele com confirmação do humano.
+
+1. `GET /artes?from=...&to=...&client_id=...` — encontre a arte aprovada (sem o parâmetro `status`, só aprovadas aparecem).
+2. `GET /clients/:id/whatsapp_groups` — descubra os ids dos grupos. Por padrão só aparecem os grupos **escolhidos**
+   para divulgação, que são os únicos aceitos em `whatsapp_group_ids`.
 3. **Confirme com o humano**: qual arte, quais grupos, que dia e hora.
 4. `POST /divulgacoes` — agende.
 5. `GET /divulgacoes/:id` — acompanhe o disparo (polling) até `concluida`.
 6. Se precisar desistir antes do horário: `POST /divulgacoes/:id/cancel`.
+
+### Editar e reaprovar
+
+1. `PATCH /artes/:id` — envie só o que muda. Se a resposta trouxer `meta.returned_to_pending: true`, a arte voltou para `pending`.
+   Se der 422 com `field: "base"`, a arte está em divulgação: veja "Reagendar".
+2. `GET /artes/:id` — confira o estado final da arte (legenda, `status`, `media_url`).
+3. Aguarde o cliente aprovar pelo link. Ou, **só com confirmação do humano**,
+   `POST /artes/:arte_id/approval_responses` com `decision: "approved"` (registra `"source": "ai"`).
+4. Se o cliente pediu alteração (`change_requested`): corrija com `PATCH /artes/:id`. Se mudou legenda, link, tipo ou
+   arquivo, a arte já volta para `pending`. Se mudou só título, datas ou plataforma, ela segue `change_requested`:
+   marque `POST /artes/:id/mark_revised` (vira `revised`). Nos dois casos a arte volta a aceitar resposta de aprovação.
+5. Uma divulgação criada antes da edição continua apontando para a arte: crie uma nova com `POST /divulgacoes` quando a arte for aprovada de novo.
+
+### Escolher os grupos
+
+1. `POST /clients/:id/whatsapp_groups/sync` — atualiza a lista com o WhatsApp (202). Se vier 409 `sync_in_progress`,
+   já há uma em andamento: não repita, só espere.
+2. `GET /clients/:id/whatsapp_groups?selected=all` — repita até `meta.sync.syncing` ser `false` e confira `meta.sync.error`.
+3. `GET /clients/:id/whatsapp_groups?selected=false` — veja os grupos que ainda não foram escolhidos (os novos chegam assim).
+4. **Confirme com o humano** quais grupos devem receber divulgações.
+5. `PATCH /clients/:id/whatsapp_groups` com `selected_ids` e `unselected_ids` (ou `PATCH /clients/:id/whatsapp_groups/:group_id`
+   para um grupo só). Confira com `GET /clients/:id/whatsapp_groups`.
+
+### Reagendar
+
+Para mudar o horário de uma divulgação agendada, **cancele e crie outra**. Não existe alteração de horário porque o
+disparo já fica enfileirado para o horário original.
+
+1. **Confirme com o humano** o novo dia e hora.
+2. `POST /divulgacoes/:id/cancel` — confira o `status` da resposta. Se vier `em_andamento` ou `concluida`, o
+   cancelamento não valeu: **não crie outra divulgação sem falar com o humano**, ou os grupos recebem a mensagem duas vezes.
+3. `POST /divulgacoes` com o novo `scheduled_for`, a mesma `arte_id` e os mesmos grupos.
+4. `GET /divulgacoes?client_id=...&status=agendada` — confira que há uma só agendada para a arte.
 
 ## 5. Endpoints
 
@@ -136,7 +182,7 @@ Corpo JSON:
 | `client_id` | Obrigatório. Nunca é inferido da arte |
 | `arte_id` | Obrigatório. A arte precisa ser do cliente informado |
 | `scheduled_for` | Obrigatório, ISO 8601 com offset, **no futuro** |
-| `whatsapp_group_ids` | Lista de ids numéricos obtidos em `/clients/:id/whatsapp_groups`. Pelo menos um. Id não numérico: 400. Grupo inexistente, inativo ou de outro cliente: 404 |
+| `whatsapp_group_ids` | Lista de ids numéricos obtidos em `/clients/:id/whatsapp_groups`. Pelo menos um. Id não numérico: 400. Grupo inexistente, inativo, não escolhido ou de outro cliente: 404 |
 
 Resposta 201 com a divulgação criada (`status: "agendada"`, um item de `grupos` por grupo, todos `pendente`).
 O campo `status` não pode ser enviado: a divulgação nasce sempre agendada.
@@ -163,15 +209,17 @@ e as mensagens seguem (ou já foram) enviadas.
 
 ### 5.2 Artes
 
-#### `GET /artes` — listar artes aprovadas
+#### `GET /artes` — listar artes
 
 | Parâmetro | Obrigatório | Descrição |
 |---|---|---|
 | `from`, `to` | **sim** | Intervalo de `scheduled_on`, `YYYY-MM-DD`. Falta de qualquer um: 400. `from` depois de `to`: 400 |
 | `client_id` | não | Filtra por cliente |
+| `status` | não | `pending`, `approved`, `change_requested` ou `revised`. Padrão: `approved`. Outro valor: 400 |
 | `page`, `per_page` | não | Paginação |
 
-Só devolve artes com status `approved`, em ordem crescente de `scheduled_on`. Cada item:
+Sem `status`, só devolve artes `approved`; use `status=pending` para achar as artes que aguardam aprovação. Ordem
+crescente de `scheduled_on`. Cada item:
 
 ```json
 {
@@ -185,6 +233,86 @@ Só devolve artes com status `approved`, em ordem crescente de `scheduled_on`. C
 
 `platform`: `instagram`, `facebook`, `linkedin`, `whatsapp`. `media_type`: `image`, `video`, `caption_only`.
 `status`: `pending`, `approved`, `change_requested`, `revised`. `media_source_type`: `upload`, `link` ou `null`.
+
+#### `GET /artes/:id` — consultar uma arte
+
+Devolve a arte em `data` (mesmo objeto do `POST /artes`), em **qualquer status**. Use depois de editar para
+conferir o estado. Id inexistente: 404.
+
+#### `PATCH /artes/:id` — editar uma arte
+
+`PUT /artes/:id` é aceito como sinônimo do PATCH. Envie só os campos que quer mudar (JSON):
+
+| Campo | Descrição |
+|---|---|
+| `caption`, `title` | Texto da legenda e título |
+| `scheduled_on`, `approval_deadline` | Datas, `YYYY-MM-DD` |
+| `platform` | `instagram`, `facebook`, `linkedin` ou `whatsapp` |
+| `media_type` | `image`, `video` ou `caption_only` |
+| `external_url` | Link da mídia (começa com `http://` ou `https://`) |
+
+`client_id` e `status` não são aceitos (são ignorados): a arte não troca de cliente e o status só muda pelas
+respostas de aprovação.
+
+**Volta para aprovação:** se `caption`, `external_url` ou `media_type` mudarem, a arte volta para `pending` e o
+histórico de respostas de aprovação é mantido. A resposta traz `meta.returned_to_pending` (`true` ou `false`):
+quando `true`, a arte precisa ser aprovada de novo. Mudar só `title`, datas ou `platform` não altera o status.
+
+**Trocar a mídia:** envie o arquivo novo em `multipart/form-data`, no campo `media_file` (mesmas regras do
+`POST /artes`: tipos, menos de 50 MB, identificação pelo conteúdo). O arquivo antigo é removido do storage depois
+da gravação. Trocar link por arquivo, arquivo por arquivo ou arquivo por `external_url` segue a regra *arquivo OU
+link*: arquivo e `external_url` juntos no mesmo PATCH são 422 *Use arquivo OU link externo, não ambos*. Trocar o
+arquivo também faz a arte voltar para `pending`.
+
+```bash
+curl -X PATCH "$BASE/api/v1/ai/artes/112" \
+  -H "Authorization: Bearer ak_..." -F caption="Nova legenda" -F media_file=@arte-nova.jpg
+```
+
+**Arte em divulgação:** com divulgação `agendada`, `em_andamento` ou `concluida`, o PATCH é 422 `validation_error`
+com `field: "base"` e nada muda. Cancelando a divulgação agendada (`POST /divulgacoes/:id/cancel`) a edição é liberada.
+Depois de editar uma arte já usada, crie uma nova divulgação quando ela for aprovada de novo.
+
+**Erros:** 400 `bad_request` sem nenhum campo para alterar, com `platform`/`media_type` fora da lista ou com
+`media_file` que não é um arquivo; 404 para id inexistente; 422 `validation_error` quando uma regra da arte falha
+(tipo ou tamanho inválido têm `field: "media_file"`); 503 `storage_unavailable` quando o arquivo novo não pôde ser
+gravado: nesse caso **nada foi alterado** (legenda, status e arquivo antigo seguem como estavam) e é seguro tentar de novo.
+
+#### `POST /artes/:id/mark_revised` — marcar como revisada
+
+Sem corpo. Só vale para arte `change_requested` (o cliente pediu alteração): ela passa para `revised`, como no painel.
+Em qualquer outro status: 422 `validation_error` com `field: "status"`. Id inexistente: 404. Resposta 200 com a arte.
+Depois de `revised`, a arte pode receber uma nova resposta de aprovação.
+
+#### `GET /artes/:arte_id/approval_responses` — histórico de aprovação
+
+Lista as respostas da arte, da mais recente para a mais antiga, em `data`; `meta.arte_status` traz o status atual.
+Cada item:
+
+```json
+{ "id": 9, "arte_id": 112, "decision": "approved", "comment": null, "source": "ai",
+  "responded_at": "2026-11-07T10:02:11.000-03:00", "created_at": "2026-11-07T10:02:11.000-03:00",
+  "arte_status": "approved" }
+```
+
+`source`: `client` (decisão do cliente pelo portal, inclusive todo o histórico anterior) ou `ai` (registrada por esta API).
+Arte inexistente: 404.
+
+#### `POST /artes/:arte_id/approval_responses` — aprovar ou pedir alteração
+
+Corpo JSON:
+
+| Campo | Regra |
+|---|---|
+| `decision` | **Obrigatório.** `approved` ou `change_requested`. Ausente ou outro valor: 400 |
+| `comment` | Opcional. Motivo do pedido de alteração |
+
+A arte precisa estar `pending` ou `revised`; em qualquer outro status a resposta é 422 `validation_error` com
+`field: "arte"` e nada é gravado. Resposta 201 com o item acima (`source: "ai"` e `arte_status` já atualizado:
+`approved` ou `change_requested`). A resposta dispara os mesmos avisos do painel de administração.
+
+**Reaprovar uma arte:** `PATCH /artes/:id` com a nova legenda (a arte volta para `pending`), depois
+`POST /artes/:arte_id/approval_responses` com `decision: "approved"`. O histórico mantém as duas respostas.
 
 #### `POST /artes` — criar uma arte
 
@@ -254,18 +382,70 @@ Lista só os grupos **ativos** do cliente, lidos do cache local (não consulta o
 Ordem: nome crescente, grupos sem nome por último. Paginado. Cada item:
 
 ```json
-{ "id": 3, "remote_jid": "120363000000000001@g.us", "display_name": "Clientes VIP" }
+{ "id": 3, "remote_jid": "120363000000000001@g.us", "display_name": "Clientes VIP", "selected": true }
 ```
 
-O `id` é o valor a enviar em `whatsapp_group_ids`. Cliente sem WhatsApp conectado: 200 com lista vazia
+O `id` é o valor a enviar em `whatsapp_group_ids`. `selected` é a escolha de divulgação: só grupos ativos **e**
+escolhidos (`selected: true`) aceitam divulgação. Cliente sem WhatsApp conectado: 200 com lista vazia
 (avise o humano que o cliente precisa parear o WhatsApp no painel antes).
+
+Parâmetro opcional `selected`: `true` (padrão, só os escolhidos, os ids válidos para `whatsapp_group_ids`), `false`
+(só os desmarcados) ou `all` (os dois, com o flag em cada item). Outro valor: 400 `bad_request`. Grupos inativos nunca
+são listados. Os grupos novos trazidos pela sincronização com o WhatsApp chegam **desmarcados**
+(`selected: false`) e a sincronização nunca desfaz uma escolha já feita.
+
+A resposta traz também o estado da sincronização em `meta.sync`, para acompanhar por polling depois do `POST .../sync`:
+
+```json
+{ "data": [ ], "meta": { "pagination": { }, "sync": { "syncing": false, "synced_at": "2026-12-12T14:05:00Z", "error": null } }, "errors": [ ] }
+```
+
+`syncing` é `true` enquanto a sincronização roda; `synced_at` é o fim da última sincronização bem-sucedida (`null` se
+nunca houve); `error` é um código curto da última falha (por exemplo `not_connected` ou `transient`) ou `null`.
+
+#### `POST /clients/:id/whatsapp_groups/sync` — sincroniza os grupos com o WhatsApp
+
+Sem corpo. Dispara a mesma sincronização do botão **Sincronizar** do painel: busca a lista atual de grupos no WhatsApp
+em segundo plano (pode levar até cerca de 40 segundos). Acompanhe por `GET /clients/:id/whatsapp_groups` até
+`meta.sync.syncing` voltar a `false`; os grupos **novos** chegam desmarcados (`selected: false`) e só entram em
+divulgações depois de marcados.
+
+- 202 com o estado do sync em `data` (`syncing`, `synced_at`, `error`).
+- 409 `sync_in_progress` se já há sincronização em andamento (inclusive pedida por outro cliente da mesma conexão, ou
+  um pedido repetido em menos de 15 segundos). Espere e consulte `meta.sync`; não repita em seguida.
+- 422 `validation_error` (`field: "base"`) se o cliente não tem WhatsApp conectado: avise o humano para parear o
+  número no painel.
+- 503 `enqueue_failed` se a sincronização não pôde ser enfileirada; nada ficou em andamento e é seguro tentar de novo.
+- 404 para cliente inexistente.
+
+#### `PATCH /clients/:id/whatsapp_groups/:group_id` — marca ou desmarca um grupo para divulgação
+
+Corpo: `{ "selected": false }` (aceita `true` ou `false`, também como texto `"true"`/`"false"`). Só grupos **ativos** do
+próprio cliente podem ser marcados ou desmarcados.
+
+- 200 com o grupo (mesmo formato do item acima, já com o novo `selected`).
+- 400 `bad_request` se `selected` estiver ausente ou não for `true`/`false`.
+- 404 para grupo de outro cliente, inativo, inexistente, cliente sem WhatsApp ou `group_id` não numérico.
+
+#### `PATCH /clients/:id/whatsapp_groups` — marca ou desmarca vários grupos de uma vez
+
+Corpo: `{ "selected_ids": [3, 4], "unselected_ids": [5] }`. Aplica tudo ou nada: se um único id estiver fora do escopo
+(grupo de outro cliente, inativo ou inexistente), responde 404 e **nenhum** grupo muda.
+
+- 200 com a lista dos grupos afetados (mesmo formato dos itens acima, já com o novo `selected`).
+- 400 `bad_request` para id não numérico, uma lista que não é lista (escalar, objeto ou item não escalar, mesmo que a
+  outra lista seja válida: nada é aplicado pela metade), as duas listas vazias ou ausentes, o mesmo id nas duas listas
+  ou mais de 500 ids no total.
+- 404 para qualquer id fora do escopo do cliente ou cliente sem WhatsApp.
 
 ## 6. Limites
 
 - 60 pedidos por minuto por chave (`429` além disso).
 - `per_page` máximo 100.
-- Arquivo da arte (`POST /artes`): menos de 50 MB, nos tipos `image/jpeg`, `image/png`, `image/gif`, `video/mp4` e
-  `video/quicktime`.
+- Arquivo da arte (`POST /artes` e `PATCH /artes/:id`): menos de 50 MB, nos tipos `image/jpeg`, `image/png`,
+  `image/gif`, `video/mp4` e `video/quicktime`.
+- Seleção de grupos em lote (`PATCH /clients/:id/whatsapp_groups`): até 500 ids por chamada, somando `selected_ids` e
+  `unselected_ids`.
 - Mídia de divulgação: até 16 MB. Um arquivo entre 16 e 50 MB é aceito no upload da arte, mas recusado no
   agendamento da divulgação (422).
 - Um limite de tamanho de corpo no caminho até o app pode devolver 413 antes de a API responder. Se a resposta não

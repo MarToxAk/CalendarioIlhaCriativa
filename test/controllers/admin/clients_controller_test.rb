@@ -1,7 +1,7 @@
 require "test_helper"
 
 class AdminClientsControllerTest < ActionDispatch::IntegrationTest
-  ADMIN_EMAIL    = "admin@ilhacriativa.com.br"
+  ADMIN_EMAIL    = "admin@calendario-divulgacoes.example"
   ADMIN_PASSWORD = ENV.fetch("ADMIN_PASSWORD", "SenhaSegura123!")
 
   setup do
@@ -211,13 +211,13 @@ class AdminClientsControllerTest < ActionDispatch::IntegrationTest
   # ── shareable_targets ao vivo (quick task 260831-nb7) ───────────────────────
 
   test "show de cliente sem instancia com Evolution reportando instancia SEM linha local mostra opcao com rotulo de fallback" do
-    Evolution::Client.stub(:fetch_instances, ->(**) { [ { "name" => "livia_client_orphan_live", "connectionStatus" => "open" } ] }) do
+    Evolution::Client.stub(:fetch_instances, ->(**) { [ { "name" => "divulgacoes_client_orphan_live", "connectionStatus" => "open" } ] }) do
       get admin_client_path(@client)
     end
 
     assert_response :success
     assert_select "select#source_instance_name" do
-      assert_select "option", text: "livia_client_orphan_live — ainda não vinculada a nenhum cliente"
+      assert_select "option", text: "divulgacoes_client_orphan_live — ainda não vinculada a nenhum cliente"
       assert_select "option", text: /usado por:/, count: 0
     end
   end

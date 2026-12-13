@@ -12,7 +12,7 @@ class WhatsappInstanceTest < ActiveSupport::TestCase
   # --- evolution_name_for — determinístico, sem I/O ------------------------
   test "evolution_name_for is deterministic per client id" do
     name = WhatsappInstance.evolution_name_for(@client)
-    assert_equal "livia_client_#{@client.id}", name
+    assert_equal "divulgacoes_client_#{@client.id}", name
     assert_equal name, WhatsappInstance.evolution_name_for(@client)
   end
 
@@ -23,7 +23,7 @@ class WhatsappInstanceTest < ActiveSupport::TestCase
 
   # --- webhook_secret_for — HMAC estável para a mesma chave+nome ----------
   test "webhook_secret_for is stable for the same instance_name and key" do
-    name = "livia_client_5"
+    name = "divulgacoes_client_5"
     first = WhatsappInstance.webhook_secret_for(name)
     second = WhatsappInstance.webhook_secret_for(name)
     assert_equal first, second
@@ -31,8 +31,8 @@ class WhatsappInstanceTest < ActiveSupport::TestCase
   end
 
   test "webhook_secret_for changes when instance_name changes" do
-    a = WhatsappInstance.webhook_secret_for("livia_client_5")
-    b = WhatsappInstance.webhook_secret_for("livia_client_6")
+    a = WhatsappInstance.webhook_secret_for("divulgacoes_client_5")
+    b = WhatsappInstance.webhook_secret_for("divulgacoes_client_6")
     refute_equal a, b
   end
 
@@ -111,7 +111,7 @@ class WhatsappInstanceTest < ActiveSupport::TestCase
   # --- Fase 31 (D-03): indice de instance_name deuniqueificado -------------
   test "indice nao-unico de instance_name permite 2a linha com o mesmo nome para outro cliente" do
     other = Client.create!(name: "Sibling Client", password: "senha1234", password_confirmation: "senha1234")
-    shared_name = "livia_client_shared_smoke"
+    shared_name = "divulgacoes_client_shared_smoke"
 
     @client.create_whatsapp_instance!(instance_name: shared_name, connection_state: :connected)
 
@@ -141,7 +141,7 @@ class WhatsappInstanceTest < ActiveSupport::TestCase
 
   # --- siblings / shared? / shareable_targets (D-03/D-06) -------------------
   test "siblings inclui self e qualquer outra linha com o mesmo instance_name" do
-    shared_name = "livia_client_siblings_smoke"
+    shared_name = "divulgacoes_client_siblings_smoke"
     wi_a = @client.create_whatsapp_instance!(instance_name: shared_name, connection_state: :connected)
     other = Client.create!(name: "Sibling B", password: "senha1234", password_confirmation: "senha1234")
     wi_b = other.create_whatsapp_instance!(instance_name: shared_name, connection_state: :connected)
@@ -162,7 +162,7 @@ class WhatsappInstanceTest < ActiveSupport::TestCase
   # --- shareable_targets (fase 31 D-06 + quick task 260831-nb7: fonte ao vivo) ---
 
   test "shareable_targets lista entrada Evolution conectada com irma local e exclui o nome do proprio cliente" do
-    shared_name = "livia_client_targets_smoke"
+    shared_name = "divulgacoes_client_targets_smoke"
     sibling_client = Client.create!(name: "Cliente Irmao", password: "senha1234", password_confirmation: "senha1234")
     sibling_client.create_whatsapp_instance!(instance_name: shared_name, connection_state: :connected)
     own_name = WhatsappInstance.evolution_name_for(@client)
@@ -184,8 +184,8 @@ class WhatsappInstanceTest < ActiveSupport::TestCase
 
   test "shareable_targets nao lista entrada cujo connectionStatus nao mapeia para :connected" do
     entries = [
-      { "name" => "livia_client_connecting_smoke", "connectionStatus" => "connecting" },
-      { "name" => "livia_client_close_smoke", "connectionStatus" => "close" }
+      { "name" => "divulgacoes_client_connecting_smoke", "connectionStatus" => "connecting" },
+      { "name" => "divulgacoes_client_close_smoke", "connectionStatus" => "close" }
     ]
 
     targets = Evolution::Client.stub(:fetch_instances, ->(**) { entries }) do
@@ -196,13 +196,13 @@ class WhatsappInstanceTest < ActiveSupport::TestCase
   end
 
   test "shareable_targets lista entrada Evolution conectada SEM nenhuma linha WhatsappInstance local com client_names vazio" do
-    entries = [ { "name" => "livia_client_orphan_smoke", "connectionStatus" => "open" } ]
+    entries = [ { "name" => "divulgacoes_client_orphan_smoke", "connectionStatus" => "open" } ]
 
     targets = Evolution::Client.stub(:fetch_instances, ->(**) { entries }) do
       WhatsappInstance.shareable_targets(excluding_client_id: @client.id)
     end
 
-    entry = targets.find { |t| t[:instance_name] == "livia_client_orphan_smoke" }
+    entry = targets.find { |t| t[:instance_name] == "divulgacoes_client_orphan_smoke" }
     assert entry.present?
     assert_equal [], entry[:client_names]
   end
@@ -213,5 +213,49 @@ class WhatsappInstanceTest < ActiveSupport::TestCase
     end
 
     assert_equal [], targets
+  end
+
+  # --- Rebranding: compatibilidade com o prefixo legado de instância ----------
+  test "evolution_name_for devolve o nome legado quando o proprio cliente tem linha gravada com ele (mesmo :unpaired)" do
+    legacy_name = WhatsappInstance.legacy_evolution_name_for(@client)
+    @client.create_whatsapp_instance!(instance_name: legacy_name, connection_state: :unpaired)
+
+    assert_equal legacy_name, WhatsappInstance.evolution_name_for(@client)
+    refute_equal "#{WhatsappInstance::INSTANCE_NAME_PREFIX}#{@client.id}", legacy_name
+  end
+
+  test "evolution_name_for NAO herda o nome legado de outro cliente que reutilizou a conexao legada deste" do
+    other = Client.create!(name: "Reuso Legado", password: "senha1234", password_confirmation: "senha1234")
+    other.create_whatsapp_instance!(
+      instance_name: WhatsappInstance.legacy_evolution_name_for(@client),
+      connection_state: :connected
+    )
+
+    assert_equal "#{WhatsappInstance::INSTANCE_NAME_PREFIX}#{@client.id}", WhatsappInstance.evolution_name_for(@client)
+    assert_equal "#{WhatsappInstance::INSTANCE_NAME_PREFIX}#{other.id}", WhatsappInstance.evolution_name_for(other)
+  end
+
+  test "webhook_secret_for do nome legado e o HMAC-SHA256 do nome gravado (contrato do header ja configurado no Evolution)" do
+    legacy_name = WhatsappInstance.legacy_evolution_name_for(@client)
+
+    assert_equal OpenSSL::HMAC.hexdigest("SHA256", Evolution.webhook_hmac_key, legacy_name),
+                 WhatsappInstance.webhook_secret_for(legacy_name)
+  end
+
+  test "shareable_targets lista a instancia legada do cliente quando ele NAO tem a linha legada e a exclui quando tem" do
+    legacy_name = WhatsappInstance.legacy_evolution_name_for(@client)
+    entries = [ { "name" => legacy_name, "connectionStatus" => "open" } ]
+
+    targets = Evolution::Client.stub(:fetch_instances, ->(**) { entries }) do
+      WhatsappInstance.shareable_targets(excluding_client_id: @client.id)
+    end
+    assert targets.any? { |t| t[:instance_name] == legacy_name }, "instancia orfa legada deveria ser reaproveitavel"
+
+    @client.create_whatsapp_instance!(instance_name: legacy_name, connection_state: :connected)
+
+    targets = Evolution::Client.stub(:fetch_instances, ->(**) { entries }) do
+      WhatsappInstance.shareable_targets(excluding_client_id: @client.id)
+    end
+    refute targets.any? { |t| t[:instance_name] == legacy_name }, "a propria conexao legada nao deve aparecer no select de reuso"
   end
 end

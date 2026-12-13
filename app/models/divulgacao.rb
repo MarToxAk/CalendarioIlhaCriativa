@@ -59,6 +59,8 @@ class Divulgacao < ApplicationRecord
   validate :arte_nao_usa_link_externo, on: :create
   validate :arquivo_dentro_do_teto_whatsapp, on: :create
   validate :arte_e_grupos_do_mesmo_cliente, on: :create
+  # Fase 34 (D-12): backstop atras do find escopado das duas portas (admin e API).
+  validate :grupos_ativos_e_escolhidos, on: :create
   validate :ao_menos_um_grupo
 
   # `patch :cancel` -> aqui. So flipa agendada -> cancelada; qualquer outro
@@ -135,6 +137,17 @@ class Divulgacao < ApplicationRecord
     end
     foreign = divulgacao_grupos.reject { |dg| dg.whatsapp_group&.whatsapp_instance&.client_id == client_id }
     errors.add(:base, "Um ou mais grupos selecionados não pertencem a este cliente.") if foreign.any?
+  end
+
+  # Backstop de D-12 atras do find escopado (available_for_divulgacao) do admin e da API, mesmo
+  # padrao do SEG-02. on: :create pelo mesmo motivo do CR-01: um grupo desmarcado depois do
+  # agendamento nao pode impedir cancelar!/updates de status. Linhas sem whatsapp_group ja sao
+  # cobertas por outras validacoes.
+  def grupos_ativos_e_escolhidos
+    indisponiveis = divulgacao_grupos.filter_map(&:whatsapp_group).reject { |g| g.active? && g.selected? }
+    return if indisponiveis.empty?
+
+    errors.add(:base, "Um ou mais grupos não estão ativos ou não foram escolhidos para divulgação. Revise os grupos do cliente.")
   end
 
   def ao_menos_um_grupo

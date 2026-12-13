@@ -1,5 +1,5 @@
 # ============================================================================
-# Stack Portainer — Calendário Ilha Criativa
+# Stack Portainer — Calendário de Divulgações
 # ============================================================================
 # Deploy no Portainer via "Stacks" -> "Add stack" -> "Repository":
 #   - Repository URL: este repo (branch main)
@@ -14,7 +14,7 @@
 #   Obrigatórias:
 #     POSTGRES_PASSWORD
 #     RAILS_MASTER_KEY
-#     CORS_ORIGINS                                  (ex.: https://ilhacriativa.autopyweb.com.br)
+#     CORS_ORIGINS                                  (ex.: https://calendario.SEU-DOMINIO.com.br)
 #     EVOLUTION_BASE_URL                            (https://...)
 #     EVOLUTION_GLOBAL_API_KEY
 #     EVOLUTION_WEBHOOK_HMAC_KEY
@@ -28,20 +28,27 @@
 #   Opcionais:
 #     WEB_PORT                             (default 5881 — porta do host que o nginx-proxy-manager encaminha)
 #     AWS_REGION                                    (default us-east-1)
+#     POSTGRES_DB                          (default = nome legado — ver README, Rebranding)
+#     POSTGRES_USER                        (default = nome legado — ver README, Rebranding)
+#     S3_BUCKET                            (default = nome legado — ver README, Rebranding)
+#     APP_HOST                             (host(s) público(s) aceito(s) pelo Rails, separados por vírgula;
+#                                           default = host do CORS_ORIGINS)
 #
 # O boot em produção é fail-fast: falta de qualquer obrigatória derruba o
 # serviço com mensagem clara (config/initializers/evolution.rb + application.rb).
 # `restart: unless-stopped` faz o Portainer re-subir — corrija a env e faça
 # "Update the stack" / "Re-pull and redeploy".
 # ============================================================================
+# NAO renomear: o nome do projeto prefixa os volumes (postgres_data, storage). Trocar cria
+# volumes novos e vazios, e o app sobe sem o banco/arquivos de producao. Migracao: README, Rebranding.
 name: calendario-livia
 
 services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: calendario_livia_production
-      POSTGRES_USER: calendario_livia
+      POSTGRES_DB: ${POSTGRES_DB:-calendario_livia_production}
+      POSTGRES_USER: ${POSTGRES_USER:-calendario_livia}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       # IN-05 — mesmo wall-clock de web/jobs: com config.active_record.default_timezone = :local,
       # defaults SQL (CURRENT_TIMESTAMP / now()) tem que bater com o relogio do app. NAO e migrar
@@ -50,7 +57,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U calendario_livia"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-calendario_livia}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -71,15 +78,18 @@ services:
       RAILS_ENV: production
       RAILS_MASTER_KEY: ${RAILS_MASTER_KEY}
       POSTGRES_HOST: db
-      POSTGRES_USER: calendario_livia
+      POSTGRES_DB: ${POSTGRES_DB:-calendario_livia_production}
+      POSTGRES_USER: ${POSTGRES_USER:-calendario_livia}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      CALENDARIO_LIVIA_DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+      CALENDARIO_DIVULGACOES_DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
       RAILS_LOG_TO_STDOUT: "true"
       WEB_CONCURRENCY: 2
       # CR-02 — config/application.rb faz ENV.fetch("CORS_ORIGINS") sem default em producao;
       # a ausencia levanta KeyError e o servico entra em crash-loop (restart: unless-stopped).
       # O valor (uma origin publica, nao segredo) vem do .env do host. Ver 25-REVIEW.md CR-02.
       CORS_ORIGINS: ${CORS_ORIGINS}
+      # Host público aceito pelo Rails (config.hosts + links de e-mail) — ver config/environments/production.rb.
+      APP_HOST: ${APP_HOST:-}
       # INFRA-03 — timezone_check.rb aborta o boot em producao se TZ != America/Sao_Paulo
       # (config.active_record.default_timezone = :local exige TZ fixo). Ver 25-RESEARCH.md Pattern 4 / Pitfall 5.
       TZ: America/Sao_Paulo
@@ -92,6 +102,7 @@ services:
       EVOLUTION_WEBHOOK_BASE_URL: ${EVOLUTION_WEBHOOK_BASE_URL}
       # --- Object storage (MinIO / S3-compativel) — INFRA-01 ---
       S3_ENDPOINT: ${S3_ENDPOINT}
+      S3_BUCKET: ${S3_BUCKET:-}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
       AWS_REGION: ${AWS_REGION}
@@ -131,12 +142,15 @@ services:
       RAILS_ENV: production
       RAILS_MASTER_KEY: ${RAILS_MASTER_KEY}
       POSTGRES_HOST: db
-      POSTGRES_USER: calendario_livia
+      POSTGRES_DB: ${POSTGRES_DB:-calendario_livia_production}
+      POSTGRES_USER: ${POSTGRES_USER:-calendario_livia}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      CALENDARIO_LIVIA_DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+      CALENDARIO_DIVULGACOES_DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
       RAILS_LOG_TO_STDOUT: "true"
       # CR-02 — mesma exigencia do web: CORS_ORIGINS sem default em producao (KeyError -> crash-loop).
       CORS_ORIGINS: ${CORS_ORIGINS}
+      # Mesmo APP_HOST do web: e-mails com link saem via deliver_later no worker (default_url_options).
+      APP_HOST: ${APP_HOST:-}
       # INFRA-03 — TZ tem que estar nos DOIS servicos (web + jobs) ou o timezone_check.rb
       # aborta o boot de quem faltar. Jobs agendados usam o wall-clock local (America/Sao_Paulo).
       TZ: America/Sao_Paulo
@@ -148,6 +162,7 @@ services:
       EVOLUTION_WEBHOOK_BASE_URL: ${EVOLUTION_WEBHOOK_BASE_URL}
       # --- Object storage (MinIO / S3-compativel) — INFRA-01 ---
       S3_ENDPOINT: ${S3_ENDPOINT}
+      S3_BUCKET: ${S3_BUCKET:-}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
       AWS_REGION: ${AWS_REGION}

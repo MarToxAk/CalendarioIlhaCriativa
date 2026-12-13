@@ -20,8 +20,9 @@
 #   resposta e 503 enqueue_failed: nada fica agendado e um novo POST nao duplica.
 #
 # Escopo (D-09): arte e grupos sao SEMPRE resolvidos pela associacao do cliente
-# informado. Um id de outro cliente (ou grupo inativo) resulta no 404 generico
-# herdado do controller base — nunca revela de quem e o id.
+# informado. Um id de outro cliente, de grupo inexistente, inativo ou nao escolhido
+# (selected false, fase 34 D-12) resulta no 404 generico herdado do controller base —
+# nunca revela de quem e o id.
 #
 # CONTRATO DO GET /api/v1/ai/divulgacoes (D-03, D-11, D-12, D-13):
 #
@@ -118,20 +119,30 @@ class Api::V1::Ai::DivulgacoesController < Api::V1::Ai::BaseController
       return render_error(code: "bad_request", detail: "whatsapp_group_ids deve conter apenas ids numéricos.", status: :bad_request)
     end
     gids   = raw_ids.map(&:to_i).uniq
-    groups = scoped_active_groups(client).find(gids)
+    groups = scoped_eligible_groups(client).find(gids)
 
-    # D-07: a string vai direto ao atributo; o cast do Rails normaliza offset/Z.
-    divulgacao = client.divulgacoes.new(arte: arte, scheduled_for: attrs[:scheduled_for])
-    groups.each do |g|
-      divulgacao.divulgacao_grupos.build(
-        whatsapp_group: g,
-        group_name:     g.display_name,
-        remote_jid:     g.remote_jid
-      )
+    # WR-01 (34-REVIEW): trava a linha da arte (FOR UPDATE) e a recarrega ANTES de validar e gravar,
+    # o mesmo lock que o PATCH /artes/:id usa. Sem isso, um PATCH que chegasse entre a validacao
+    # "arte aprovada" e o INSERT trocaria a legenda, devolveria a arte para pending e esta divulgacao
+    # nasceria agendada sobre uma arte nao aprovada, com 201. Agora uma das duas portas espera a outra:
+    # o PATCH ve a divulgacao (422) ou esta validacao ve a arte pending (422).
+    divulgacao = nil
+    Arte.transaction do
+      arte.lock!
+
+      # D-07: a string vai direto ao atributo; o cast do Rails normaliza offset/Z.
+      divulgacao = client.divulgacoes.new(arte: arte, scheduled_for: attrs[:scheduled_for])
+      groups.each do |g|
+        divulgacao.divulgacao_grupos.build(
+          whatsapp_group: g,
+          group_name:     g.display_name,
+          remote_jid:     g.remote_jid
+        )
+      end
+
+      # D-08: as validacoes existentes do model viram RecordInvalid -> 422 (e desfazem a transacao).
+      divulgacao.save!
     end
-
-    # D-08: as validacoes existentes do model viram RecordInvalid -> 422.
-    divulgacao.save!
 
     # Mesmo job do admin, SO depois de persistir (ENVIO-01). A fila de producao
     # (Solid Queue) usa outro banco, entao uma transacao nao daria atomicidade:
@@ -211,8 +222,9 @@ class Api::V1::Ai::DivulgacoesController < Api::V1::Ai::BaseController
     params.permit(:client_id, :arte_id, :scheduled_for, whatsapp_group_ids: [])
   end
 
-  # Mesma fonte do admin; cliente sem instancia degrada para none (404 em qualquer id).
-  def scoped_active_groups(client)
-    client.whatsapp_instance&.whatsapp_groups&.where(active: true) || WhatsappGroup.none
+  # Fonte unica de grupo elegivel (fase 34, D-12): ativo E escolhido (WhatsappGroup.available_for_divulgacao);
+  # cliente sem instancia degrada para none (404 em qualquer id).
+  def scoped_eligible_groups(client)
+    client.whatsapp_instance&.whatsapp_groups&.available_for_divulgacao || WhatsappGroup.none
   end
 end

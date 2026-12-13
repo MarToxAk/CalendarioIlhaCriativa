@@ -176,4 +176,15 @@ class ApprovalResponseTest < ActiveSupport::TestCase
       "Arte deve ser carregada com includes(:client) via JOIN/IN — não via N+1 queries separadas"
     )
   end
+
+  # D-08 (fase 34): origem da resposta. Sem informar, é client (portal e histórico antigo).
+  test "resposta criada sem source fica source_client e aceita source ai" do
+    resposta = ApprovalResponse.create!(arte: @arte_pending, decision: :change_requested)
+    assert resposta.source_client?
+    assert_equal "client", resposta.reload.source
+
+    @arte_pending.revised!
+    ia = ApprovalResponse.create!(arte: @arte_pending, decision: :approved, source: :ai)
+    assert ia.reload.source_ai?
+  end
 end
